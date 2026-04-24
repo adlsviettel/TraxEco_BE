@@ -1,0 +1,142 @@
+package com.trax.eco.controller;
+
+import com.trax.eco.security.services.UserDetailsImpl;
+import com.trax.eco.service.QCFBService;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+@RequestMapping("/api/qcfb")
+public class QCFBController {
+
+    @Autowired
+    private QCFBService qcfbService;
+
+    private UserDetailsImpl getCurrentUser() {
+        var auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth != null && auth.getPrincipal() instanceof UserDetailsImpl) {
+            return (UserDetailsImpl) auth.getPrincipal();
+        }
+        return null;
+    }
+
+    /**
+     * GET /api/qcfb/daily-report
+     */
+    @GetMapping("/daily-report")
+    public ResponseEntity<?> getDailyReport(
+            @RequestParam(required = false) String fromDate,
+            @RequestParam(required = false) String toDate,
+            @RequestParam(required = false) String invoiceNo,
+            @RequestParam(required = false) String poNo,
+            @RequestParam(required = false) String itemNo,
+            @RequestParam(required = false) String color,
+            @RequestParam(required = false) String batch,
+            @RequestParam(required = false) String rollNo
+    ) {
+        UserDetailsImpl user = getCurrentUser();
+        String factory = null;
+        boolean isAdmin = false;
+
+        if (user != null) {
+            factory = user.getFactory();
+            // Chỉ SuperAdmin (RoleLevel = 1) mới được bypass màng lọc Factory
+            // Các Role khác (Kể cả Admin RoleLevel 2) nếu có Factory thì vẫn phải filter
+            isAdmin = user.getRoleLevel() != null && user.getRoleLevel() == 1;
+        }
+
+        return ResponseEntity.ok(qcfbService.getDailyReport(
+            factory, isAdmin,
+            fromDate, toDate, invoiceNo, poNo, itemNo, color, batch, rollNo
+        ));
+    }
+
+    /**
+     * GET /api/qcfb/defects?qrCode=...
+     */
+    @GetMapping("/defects")
+    public ResponseEntity<?> getDefects(@RequestParam String qrCode) {
+        return ResponseEntity.ok(qcfbService.getDefectList(qrCode));
+    }
+
+    /**
+     * GET /api/qcfb/packing-list-summary
+     */
+    @GetMapping("/packing-list-summary")
+    public ResponseEntity<?> getPackingListSummary(
+            @RequestParam(required = false) String invoiceNo,
+            @RequestParam(required = false) String poNo,
+            @RequestParam(required = false) String itemNo,
+            @RequestParam(required = false) String color
+    ) {
+        UserDetailsImpl user = getCurrentUser();
+        String factory = null;
+        boolean isSuperAdmin = false;
+
+        if (user != null) {
+            factory = user.getFactory();
+            isSuperAdmin = user.getRoleLevel() != null && user.getRoleLevel() == 1;
+        }
+
+        return ResponseEntity.ok(qcfbService.getPackingListSummary(
+            factory, isSuperAdmin, invoiceNo, poNo, itemNo, color
+        ));
+    }
+
+    /**
+     * GET /api/qcfb/packing-list-detail
+     */
+    @GetMapping("/packing-list-detail")
+    public ResponseEntity<?> getPackingListDetail(
+            @RequestParam String invoiceNo,
+            @RequestParam String supCode,
+            @RequestParam String orderNumber,
+            @RequestParam String color,
+            @RequestParam String rollItem
+    ) {
+        return ResponseEntity.ok(qcfbService.getPackingListDetail(
+            invoiceNo, supCode, orderNumber, color, rollItem
+        ));
+    }
+
+    /**
+     * GET /api/qcfb/report-pass-fail
+     */
+    @GetMapping("/report-pass-fail")
+    public ResponseEntity<?> getReportPassFail(
+            @RequestParam(required = false) String fromDate,
+            @RequestParam(required = false) String toDate,
+            @RequestParam(required = false) String invoiceNo,
+            @RequestParam(required = false) String poNo,
+            @RequestParam(required = false) String itemNo
+    ) {
+        return ResponseEntity.ok(qcfbService.getReportPassFail(fromDate, toDate, invoiceNo, poNo, itemNo));
+    }
+
+    /**
+     * GET /api/qcfb/report-defect
+     */
+    @GetMapping("/report-defect")
+    public ResponseEntity<?> getReportDefect(
+            @RequestParam(required = false) String fromDate,
+            @RequestParam(required = false) String toDate,
+            @RequestParam(required = false) String invoiceNo,
+            @RequestParam(required = false) String poNo,
+            @RequestParam(required = false) String itemNo
+    ) {
+        UserDetailsImpl user = getCurrentUser();
+        String factory = null;
+        boolean isSuperAdmin = false;
+
+        if (user != null) {
+            factory = user.getFactory();
+            isSuperAdmin = user.getRoleLevel() != null && user.getRoleLevel() == 1;
+        }
+
+        return ResponseEntity.ok(qcfbService.getReportDefect(
+            factory, isSuperAdmin, fromDate, toDate, invoiceNo, poNo, itemNo
+        ));
+    }
+}

@@ -1,0 +1,569 @@
+package com.trax.eco.service;
+
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+@Service
+public class QCFBService {
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
+
+    /**
+     * Daily Report — optimized từ query gốc (bỏ temp tables, dùng CTE, SARGable date filter)
+     */
+    public List<Map<String, Object>> getDailyReport(
+            String factory, boolean isAdmin,
+            String fromDate, String toDate,
+            String invoiceNo, String poNo, String itemNo,
+            String color, String batch, String rollNo
+    ) {
+        StringBuilder sql = new StringBuilder();
+        List<Object> params = new ArrayList<>();
+
+        sql.append(
+            // CTE 1: lấy inspection data + join packing list
+            "WITH inspt AS ( " +
+            "  SELECT b.InvoiceNo, b.SupCode, b.OrderNumber, b.RollItem, " +
+            "    SUBSTRING(b.RollItem, 1, CHARINDEX('-', b.RollItem + '-') - 1) AS NewRollItem, " +
+            "    b.Color, b.BatchNo, b.RollNo, b.ShipLength, " +
+            "    a.InsptLenght, a.InsptWidthB, a.InsptWidthM, a.InsptWidthE, " +
+            "    a.InsptReslt, a.InsptReltPer, " +
+            "    CONVERT(VARCHAR(10), a.InsptDate, 120) AS RecoredDate, " +
+            "    CONVERT(VARCHAR(8), a.InsptDate, 108) AS TimeCheck, " +
+            "    a.RecoredDate AS DateTimeCompleted, " +
+            "    a.CreatedBy, b.QrCode, a.Fac " +
+            "  FROM InlineFBRollInspt a WITH(NOLOCK) " +
+            "    INNER JOIN InlineFBWHPkList b WITH(NOLOCK) ON a.RollNameID = b.QrCode " +
+            "  WHERE a.InsptDate >= ? AND a.InsptDate < DATEADD(DAY, 1, CAST(? AS DATE)) "
+        );
+
+        // Mutually exclusive logic: if detail filters are present, ignore date
+        boolean hasDetailFilter = (invoiceNo != null && !invoiceNo.trim().isEmpty()) ||
+                                  (poNo != null && !poNo.trim().isEmpty()) ||
+                                  (itemNo != null && !itemNo.trim().isEmpty()) ||
+                                  (color != null && !color.trim().isEmpty()) ||
+                                  (batch != null && !batch.trim().isEmpty()) ||
+                                  (rollNo != null && !rollNo.trim().isEmpty());
+
+        if (hasDetailFilter) {
+            // Apply HUGE date range to bypass date filter
+            params.add("20000101");
+            params.add("2099-12-31");
+        } else {
+            // Normal date filter
+            params.add(fromDate != null ? fromDate.replace("-", "") : "20260101");
+            params.add(toDate != null ? toDate : "2026-01-01");
+        }
+
+        // Factory filter: chỉ áp dụng khi KHÔNG phải Admin
+        if (!isAdmin) {
+            sql.append("AND a.Fac = ? ");
+            params.add(factory != null ? factory.trim() : "NO_ACCESS_ASSIGNED"); // Nếu user thường ko set Fac -> Không ra data
+        }
+
+        sql.append(
+            "), " +
+
+            // CTE 2: join location + exception
+            "inspt_loc AS ( " +
+            "  SELECT DISTINCT a.InvoiceNo, a.SupCode, a.OrderNumber, a.RollItem, a.NewRollItem, " +
+            "    a.Color, a.BatchNo, a.RollNo, a.ShipLength, " +
+            "    a.InsptLenght, a.InsptWidthB, a.InsptWidthM, a.InsptWidthE, " +
+            "    a.InsptReslt, a.InsptReltPer, a.RecoredDate, a.TimeCheck, a.DateTimeCompleted, " +
+            "    a.CreatedBy, d.RollLocation, a.QrCode AS RollNameID, a.Fac, " +
+            "    c.LabdipRemark AS Exception " +
+            "  FROM inspt a " +
+            "    LEFT JOIN InlineFBRollDataDtl d WITH(NOLOCK) ON a.QrCode = d.RollNameID " +
+            "    LEFT JOIN Exception c WITH(NOLOCK) ON c.MaterialCode = a.NewRollItem " +
+            "      AND CHARINDEX(c.Color, a.Color) > 0 " +
+            "), " +
+
+            // CTE 3: concatenate exceptions (FOR XML PATH)
+            "inspt_agg AS ( " +
+            "  SELECT DISTINCT a.InvoiceNo, a.SupCode, a.OrderNumber, a.RollItem, " +
+            "    a.Color, a.BatchNo, a.RollNo, a.ShipLength, " +
+            "    a.InsptLenght, a.InsptWidthB, a.InsptWidthM, a.InsptWidthE, " +
+            "    a.InsptReslt, a.InsptReltPer, a.RecoredDate, a.TimeCheck, a.DateTimeCompleted, " +
+            "    a.CreatedBy, a.RollLocation, a.Fac, a.RollNameID, " +
+            "    STUFF(( " +
+            "      SELECT '-' + CAST(b.Exception AS NVARCHAR(1000)) " +
+            "      FROM inspt_loc b WHERE a.RollNameID = b.RollNameID " +
+            "      FOR XML PATH('') " +
+            "    ), 1, 1, '') AS Exception " +
+            "  FROM inspt_loc a " +
+            ") " +
+
+            // Final: join style
+            "SELECT DISTINCT a.InvoiceNo, a.SupCode, a.OrderNumber, a.RollItem, " +
+            "  a.Color, a.BatchNo, a.RollNo, a.ShipLength, " +
+            "  a.InsptLenght, a.InsptWidthB, a.InsptWidthM, a.InsptWidthE, " +
+            "  a.InsptReslt, a.InsptReltPer, a.RecoredDate, a.TimeCheck, a.DateTimeCompleted, " +
+            "  a.CreatedBy, a.RollLocation, a.Fac, a.Exception, a.RollNameID AS QrCode, " +
+            "  h.Itemnumber2 AS Style " +
+            "FROM inspt_agg a " +
+            "  LEFT JOIN dbo.InlineERPECCReqPOFirmHistory h WITH(NOLOCK) " +
+            "    ON a.OrderNumber = h.Purchaseorder AND LEFT(a.RollItem, 8) = LEFT(h.Itemnumber, 8) " +
+            "WHERE 1=1 "
+        );
+
+        // Dynamic filters (only appended if hasDetailFilter is true, though not strictly required since it checks the condition natively, but let's be safe)
+        if (hasDetailFilter) {
+            if (invoiceNo != null && !invoiceNo.isEmpty()) {
+                sql.append("AND a.InvoiceNo LIKE ? ");
+                params.add("%" + invoiceNo + "%");
+            }
+            if (poNo != null && !poNo.isEmpty()) {
+                sql.append("AND a.OrderNumber LIKE ? ");
+                params.add("%" + poNo + "%");
+            }
+            if (itemNo != null && !itemNo.isEmpty()) {
+                sql.append("AND a.RollItem LIKE ? ");
+                params.add("%" + itemNo + "%");
+            }
+            if (color != null && !color.isEmpty()) {
+                sql.append("AND a.Color LIKE ? ");
+                params.add("%" + color + "%");
+            }
+            if (batch != null && !batch.isEmpty()) {
+                sql.append("AND a.BatchNo LIKE ? ");
+                params.add("%" + batch + "%");
+            }
+            if (rollNo != null && !rollNo.isEmpty()) {
+                sql.append("AND a.RollNo LIKE ? ");
+                params.add("%" + rollNo + "%");
+            }
+        }
+
+        sql.append("ORDER BY a.DateTimeCompleted");
+
+        return jdbcTemplate.queryForList(sql.toString(), params.toArray());
+    }
+
+    /**
+     * Lấy danh sách Defect theo QrCode (RollNameID)
+     */
+    public List<Map<String, Object>> getDefectList(String qrCode) {
+        String sql = "SELECT a.DefectCode, b.DefectName, a.QtyDefect, a.DefectPoint, a.PicLink, a.CreatedBy " +
+                     "FROM InlineFBRollInsptDefct a " +
+                     "INNER JOIN InlineFBDefect b ON a.DefectCode = b.DefectCode " +
+                     "WHERE a.RollNameID = ?";
+        return jdbcTemplate.queryForList(sql, qrCode);
+    }
+
+    /**
+     * Packing List Summary - Optimized using conditional aggregation (1 pass)
+     */
+    public List<Map<String, Object>> getPackingListSummary(
+            String factory, boolean isSuperAdmin,
+            String invoiceNo, String poNo, String itemNo, String color
+    ) {
+        StringBuilder sql = new StringBuilder();
+        List<Object> params = new ArrayList<>();
+
+        boolean hasFilter = (invoiceNo != null && !invoiceNo.isEmpty()) ||
+                           (poNo != null && !poNo.isEmpty()) ||
+                           (itemNo != null && !itemNo.isEmpty()) ||
+                           (color != null && !color.isEmpty());
+
+        sql.append("SELECT " + (hasFilter ? "" : "TOP 5000 ") + " ");
+        sql.append("  a.InvoiceNo, a.SupCode, a.OrderNumber, a.Color, a.RollItem, ");
+        sql.append("  COUNT(a.QrCode) AS TotalQtyRoll, ");
+        sql.append("  SUM(a.ShipLength) AS TotalQtyYrds, ");
+        
+        if (!isSuperAdmin) {
+            sql.append("  COUNT(CASE WHEN b.Fac = ? THEN 1 END) AS InspectedQtyRoll, ");
+            sql.append("  SUM(CASE WHEN b.Fac = ? THEN a.ShipLength END) AS InspectedQtyYrds ");
+            params.add(factory != null ? factory.trim() : "NO_ACCESS");
+            params.add(factory != null ? factory.trim() : "NO_ACCESS");
+        } else {
+            sql.append("  COUNT(b.RollNameID) AS InspectedQtyRoll, ");
+            sql.append("  SUM(CASE WHEN b.RollNameID IS NOT NULL THEN a.ShipLength END) AS InspectedQtyYrds ");
+        }
+
+        sql.append("FROM dbo.InlineFBWHPkList a WITH(NOLOCK) ");
+        sql.append("LEFT JOIN dbo.InlineFBRollInspt b WITH(NOLOCK) ON a.QrCode = b.RollNameID ");
+        sql.append("WHERE 1=1 ");
+
+        if (invoiceNo != null && !invoiceNo.isEmpty()) {
+            sql.append("AND a.InvoiceNo LIKE ? ");
+            params.add("%" + invoiceNo + "%");
+        }
+        if (poNo != null && !poNo.isEmpty()) {
+            sql.append("AND a.OrderNumber LIKE ? ");
+            params.add("%" + poNo + "%");
+        }
+        if (itemNo != null && !itemNo.isEmpty()) {
+            sql.append("AND a.RollItem LIKE ? ");
+            params.add("%" + itemNo + "%");
+        }
+        if (color != null && !color.isEmpty()) {
+            sql.append("AND a.Color LIKE ? ");
+            params.add("%" + color + "%");
+        }
+
+        sql.append("GROUP BY a.InvoiceNo, a.SupCode, a.OrderNumber, a.Color, a.RollItem ");
+        sql.append("ORDER BY a.InvoiceNo DESC, a.OrderNumber DESC ");
+
+        return jdbcTemplate.queryForList(sql.toString(), params.toArray());
+    }
+
+    /**
+     * Packing List Details (Tương đương Script của User nhưng không dùng Temp Table)
+     */
+    public Map<String, Object> getPackingListDetail(
+            String invoiceNo, String supCode, String orderNumber, String color, String rollItem
+    ) {
+        String cleanInvoiceNo = invoiceNo != null ? invoiceNo.replace("'", "") : "";
+        Object[] params = { cleanInvoiceNo, supCode, orderNumber, color, rollItem };
+
+        java.util.Map<String, Object> result = new java.util.HashMap<>();
+
+        // Kêt quả 1: Header / TempT1
+        String q1 = "SELECT DISTINCT a.InvoiceNo, a.SupCode, a.OrderNumber, a.RollItem, a.Color, " +
+                    "CONVERT(VARCHAR(10), b.RecoredDate, 120) AS RecoredDate, b.CreatedBy " +
+                    "FROM dbo.InlineFBWHPkList a WITH (NOLOCK) " +
+                    "LEFT JOIN dbo.InlineFBRollInspt b WITH (NOLOCK) ON a.QrCode = b.RollNameID " +
+                    "WHERE REPLACE(a.InvoiceNo, '''', '') = ? AND a.SupCode = ? " +
+                    "  AND a.OrderNumber = ? AND a.Color = ? AND a.RollItem = ?";
+        result.put("header", jdbcTemplate.queryForList(q1, params));
+
+        // Kết quả 2: Rolls details (#t)
+        String q2 = "SELECT a.InvoiceNo, a.SupCode, a.OrderNumber, a.RollItem, a.BatchNo, " +
+                    "a.Color, a.RollNo, a.QrCode, a.Width, a.ShipLength, a.GW, " +
+                    "b.InsptWeight, b.InsptWidthB, b.InsptWidthM, b.InsptWidthE, " +
+                    "b.InsptLenght, b.InsptReslt, b.InsptReltPer, b.Note, b.CicleHorizontal, " +
+                    "b.CicleVertical, b.Distance_2stripes, b.Standard_Moisture, b.Actual_Measured_Moisture, " +
+                    "CAST(a.SysCreateDate AS DATE) DateImport " +
+                    "FROM dbo.InlineFBWHPkList a WITH (NOLOCK) " +
+                    "LEFT JOIN dbo.InlineFBRollInspt b WITH (NOLOCK) ON a.QrCode = b.RollNameID " +
+                    "WHERE REPLACE(a.InvoiceNo, '''', '') = ? AND a.SupCode = ? " +
+                    "  AND a.OrderNumber = ? AND a.Color = ? AND a.RollItem = ?";
+        result.put("rolls", jdbcTemplate.queryForList(q2, params));
+
+        // Kết quả 3: Moisture
+        String q3 = "SELECT ItemMoisture FROM dbo.InlineFBStandardMoisture WITH (NOLOCK) WHERE ItemCode = ?";
+        result.put("moisture", jdbcTemplate.queryForList(q3, new Object[]{ rollItem }));
+
+        // Kết quả 4: Defects
+        String q4 = "SELECT * FROM dbo.InlineFBRollInsptDefct WITH (NOLOCK) " +
+                    "WHERE RollNameID IN ( " +
+                    "  SELECT DISTINCT QrCode FROM dbo.InlineFBWHPkList a WITH (NOLOCK) " +
+                    "  WHERE REPLACE(a.InvoiceNo, '''', '') = ? AND a.SupCode = ? " +
+                    "    AND a.OrderNumber = ? AND a.Color = ? AND a.RollItem = ? " +
+                    ")";
+        result.put("defects", jdbcTemplate.queryForList(q4, params));
+
+        // Kết quả 5: Summary
+        String q5 = "SELECT InvoiceNo, SupCode, OrderNumber, RollItem, BatchNo, Color, " +
+                    "COUNT(QrCode) TotalRoll, SUM(ShipLength) TotalL " +
+                    "FROM dbo.InlineFBWHPkList a WITH (NOLOCK) " +
+                    "WHERE REPLACE(a.InvoiceNo, '''', '') = ? AND a.SupCode = ? " +
+                    "  AND a.OrderNumber = ? AND a.Color = ? AND a.RollItem = ? " +
+                    "GROUP BY InvoiceNo, SupCode, OrderNumber, RollItem, BatchNo, Color";
+        result.put("summary", jdbcTemplate.queryForList(q5, params));
+
+        // Kết quả 6: Lấy dữ liệu đổ ra % kiểm (CTE để thay #TempT1 và #t)
+        String q6 = "WITH t AS ( " +
+                    "  SELECT a.InvoiceNo, a.SupCode, a.OrderNumber, a.RollItem, a.Color, a.QrCode, a.ShipLength, b.InsptReslt, b.RecoredDate, a.Width " +
+                    "  FROM dbo.InlineFBWHPkList a WITH (NOLOCK) " +
+                    "  LEFT JOIN dbo.InlineFBRollInspt b WITH (NOLOCK) ON a.QrCode = b.RollNameID " +
+                    "  WHERE REPLACE(a.InvoiceNo, '''', '') = ? AND a.SupCode = ? " +
+                    "    AND a.OrderNumber = ? AND a.Color = ? AND a.RollItem = ? " +
+                    ") " +
+                    "SELECT a.*, b.productname ProductName, c.DateIns, d.Width " +
+                    "FROM ( " +
+                    "  SELECT a.*, b.TotalRoll RollIns, b.TotalL LIns, " +
+                    "  CAST((CAST(b.TotalRoll AS DECIMAL(11,2)) / CAST(a.TotalRoll AS DECIMAL(11,2))) * 100 AS DECIMAL(11,2)) PerIns " +
+                    "  FROM ( " +
+                    "    SELECT InvoiceNo, SupCode, OrderNumber, RollItem, Color, COUNT(QrCode) TotalRoll, SUM(ShipLength) TotalL " +
+                    "    FROM t GROUP BY InvoiceNo, SupCode, OrderNumber, RollItem, Color " +
+                    "  ) a INNER JOIN ( " +
+                    "    SELECT InvoiceNo, SupCode, OrderNumber, RollItem, Color, COUNT(QrCode) TotalRoll, SUM(ShipLength) TotalL " +
+                    "    FROM t WHERE InsptReslt IS NOT NULL GROUP BY InvoiceNo, SupCode, OrderNumber, RollItem, Color " +
+                    "  ) b ON a.InvoiceNo = b.InvoiceNo AND a.SupCode = b.SupCode AND b.OrderNumber = a.OrderNumber AND b.RollItem = a.RollItem AND b.Color = a.Color " +
+                    ") a " +
+                    "LEFT JOIN InlineERPReleasedProducts b WITH (NOLOCK) ON a.RollItem = LEFT(b.itemnumber, LEN(a.RollItem)) COLLATE Chinese_Taiwan_Stroke_BIN " +
+                    "LEFT JOIN (SELECT MAX(RecoredDate) DateIns, InvoiceNo, SupCode, OrderNumber, RollItem, Color FROM t GROUP BY InvoiceNo, SupCode, OrderNumber, RollItem, Color) c " +
+                    "  ON a.InvoiceNo = c.InvoiceNo AND c.Color = a.Color AND c.OrderNumber = a.OrderNumber AND c.RollItem = a.RollItem AND c.SupCode = a.SupCode " +
+                    "LEFT JOIN (SELECT MAX(Width) Width, InvoiceNo, OrderNumber, RollItem, Color FROM t GROUP BY InvoiceNo, OrderNumber, RollItem, Color) d " +
+                    "  ON d.InvoiceNo = a.InvoiceNo AND d.OrderNumber = a.OrderNumber AND d.Color = a.Color AND d.RollItem = a.RollItem";
+        result.put("percentInspected", jdbcTemplate.queryForList(q6, params));
+
+        return result;
+    }
+
+    /**
+     * Report Pass Fail (Optimized logic replacing temp tables InlineFBQCReportPass)
+     */
+    public List<Map<String, Object>> getReportPassFail(
+            String fromDate, String toDate,
+            String invoiceNo, String poNo, String itemNo
+    ) {
+        StringBuilder sql = new StringBuilder();
+        List<Object> params = new ArrayList<>();
+
+        // Build dynamic filter conditions once and reuse
+        StringBuilder filters = new StringBuilder();
+        if (invoiceNo != null && !invoiceNo.isEmpty()) {
+            filters.append(" AND b.InvoiceNo LIKE ? ");
+        }
+        if (poNo != null && !poNo.isEmpty()) {
+            filters.append(" AND b.OrderNumber LIKE ? ");
+        }
+        if (itemNo != null && !itemNo.isEmpty()) {
+            filters.append(" AND b.RollItem LIKE ? ");
+        }
+
+        // Action to inject params block for CTEs
+        Runnable addFilterParams = () -> {
+            if (invoiceNo != null && !invoiceNo.isEmpty()) params.add("%" + invoiceNo + "%");
+            if (poNo != null && !poNo.isEmpty()) params.add("%" + poNo + "%");
+            if (itemNo != null && !itemNo.isEmpty()) params.add("%" + itemNo + "%");
+        };
+
+        // CTE 1: QtyReceived
+        sql.append("WITH QtyReceived AS ( ");
+        sql.append("  SELECT b.InvoiceNo, b.SupCode, b.OrderNumber, b.RollItem, b.Color, b.Width, ");
+        sql.append("    SUM(CAST(b.ShipLength AS FLOAT)) AS QtyReceive ");
+        sql.append("  FROM dbo.InlineFBWHPkList b WITH(NOLOCK) ");
+        sql.append("  INNER JOIN dbo.InlineFBRollDataDtl a WITH(NOLOCK) ON a.RollNameID = b.QrCode ");
+        sql.append("  WHERE a.RecoredDate >= CAST(? AS DATE) AND a.RecoredDate < DATEADD(DAY, 1, CAST(? AS DATE)) ");
+        params.add(fromDate != null && !fromDate.isEmpty() ? fromDate : "1900-01-01");
+        params.add(toDate != null && !toDate.isEmpty() ? toDate : "2079-12-31");
+        sql.append(filters.toString());
+        addFilterParams.run();
+        sql.append("  GROUP BY b.InvoiceNo, b.SupCode, b.OrderNumber, b.RollItem, b.Color, b.Width ");
+        sql.append("), ");
+
+        // CTE 2: QtyInspected
+        sql.append("QtyInspected AS ( ");
+        sql.append("  SELECT b.InvoiceNo, b.SupCode, b.OrderNumber, b.RollItem, b.Color, ");
+        sql.append("    SUM(CAST(b.ShipLength AS FLOAT)) AS QtyInspt ");
+        sql.append("  FROM dbo.InlineFBWHPkList b WITH(NOLOCK) ");
+        sql.append("  INNER JOIN dbo.InlineFBRollInspt a WITH(NOLOCK) ON a.RollNameID = b.QrCode ");
+        sql.append("  WHERE 1=1 ");
+        sql.append(filters.toString());
+        addFilterParams.run();
+        sql.append("  GROUP BY b.InvoiceNo, b.SupCode, b.OrderNumber, b.RollItem, b.Color ");
+        sql.append("), ");
+
+        // CTE 3: PassStatus
+        sql.append("PassStatus AS ( ");
+        sql.append("  SELECT b.InvoiceNo, b.SupCode, b.OrderNumber, b.RollItem, b.Color, b.Width, ");
+        sql.append("    CONVERT(VARCHAR(10), a.RecoredDate, 120) AS Date, ");
+        sql.append("    a.Pass, a.Remark ");
+        sql.append("  FROM dbo.InlineFBWHPkList b WITH(NOLOCK) ");
+        sql.append("  INNER JOIN dbo.InlineFBPassRoll a WITH(NOLOCK) ON a.RollNameID = b.QrCode ");
+        sql.append("  WHERE a.Comment IS NULL ");
+        sql.append(filters.toString());
+        addFilterParams.run();
+        sql.append("  GROUP BY b.InvoiceNo, b.SupCode, b.OrderNumber, b.RollItem, b.Color, b.Width, ");
+        sql.append("           CONVERT(VARCHAR(10), a.RecoredDate, 120), a.Pass, a.Remark ");
+        sql.append(") ");
+
+        // Final SELECT
+        sql.append("SELECT ps.Date, qr.SupCode, qr.InvoiceNo, qr.OrderNumber, qr.RollItem, ");
+        sql.append("  qr.Color, qr.QtyReceive, ");
+        sql.append("  ISNULL(CONVERT(VARCHAR(50), qi.QtyInspt), 'Not Check') AS QtyInspt, ");
+        sql.append("  CASE ");
+        sql.append("    WHEN ps.Pass = 'P' THEN 'OK' ");
+        sql.append("    WHEN ps.Pass = 'F' THEN 'REJECT' ");
+        sql.append("    WHEN ps.Pass = 'H' THEN 'HOLD' ");
+        sql.append("    ELSE ps.Pass ");
+        sql.append("  END AS Pass, ");
+        sql.append("  qr.Width, ps.Remark ");
+        sql.append("FROM QtyReceived qr ");
+        sql.append("LEFT JOIN QtyInspected qi ");
+        sql.append("  ON qr.InvoiceNo = qi.InvoiceNo AND qr.SupCode = qi.SupCode AND qr.OrderNumber = qi.OrderNumber ");
+        sql.append("  AND qr.RollItem = qi.RollItem AND qr.Color = qi.Color ");
+        sql.append("LEFT JOIN PassStatus ps ");
+        sql.append("  ON qr.InvoiceNo = ps.InvoiceNo AND qr.SupCode = ps.SupCode AND qr.OrderNumber = ps.OrderNumber ");
+        sql.append("  AND qr.RollItem = ps.RollItem AND qr.Color = ps.Color ");
+        sql.append("ORDER BY ps.Date DESC, qr.InvoiceNo DESC");
+
+        return jdbcTemplate.queryForList(sql.toString(), params.toArray());
+    }
+
+    /**
+     * Report Defect - Optimized from legacy WinForm Form14 
+     */
+    public List<Map<String, Object>> getReportDefect(
+            String factory, boolean isAdmin,
+            String fromDate, String toDate,
+            String invoiceNo, String poNo, String itemNo
+    ) {
+        StringBuilder sql = new StringBuilder();
+        List<Object> params = new ArrayList<>();
+
+        sql.append("SET NOCOUNT ON; \n");
+        sql.append("IF OBJECT_ID('tempdb..#tt') IS NOT NULL DROP TABLE #tt; \n");
+        sql.append("IF OBJECT_ID('tempdb..#t1') IS NOT NULL DROP TABLE #t1; \n");
+        sql.append("IF OBJECT_ID('tempdb..#t2') IS NOT NULL DROP TABLE #t2; \n");
+        sql.append("IF OBJECT_ID('tempdb..#t3') IS NOT NULL DROP TABLE #t3; \n");
+        sql.append("IF OBJECT_ID('tempdb..#tDefects') IS NOT NULL DROP TABLE #tDefects; \n");
+        sql.append("IF OBJECT_ID('tempdb..#t5') IS NOT NULL DROP TABLE #t5; \n");
+        sql.append("IF OBJECT_ID('tempdb..#t6') IS NOT NULL DROP TABLE #t6; \n");
+        sql.append("IF OBJECT_ID('tempdb..#t7') IS NOT NULL DROP TABLE #t7; \n");
+        sql.append("IF OBJECT_ID('tempdb..#t8') IS NOT NULL DROP TABLE #t8; \n");
+        sql.append("IF OBJECT_ID('tempdb..#t9') IS NOT NULL DROP TABLE #t9; \n");
+        sql.append("IF OBJECT_ID('tempdb..#t10') IS NOT NULL DROP TABLE #t10; \n");
+        sql.append("IF OBJECT_ID('tempdb..#t11') IS NOT NULL DROP TABLE #t11; \n");
+
+        // #tt
+        sql.append("SELECT CAST(InvoiceDate AS VARCHAR(50)) AS InvDate, \n");
+        sql.append("SupCode, InvoiceNo, OrderNumber, RollItem, Color, ShipLength, QrCode, BatchNo, Width \n");
+        sql.append("INTO #tt \n");
+        sql.append("FROM InlineFBWHPkList WITH(NOLOCK) \n");
+        sql.append("WHERE 1=1 \n");
+
+        if (!isAdmin && factory != null) {
+            sql.append("  AND Factory = ? \n");
+            params.add(factory.trim());
+        }
+        if (invoiceNo != null && !invoiceNo.isEmpty()) {
+            sql.append("  AND InvoiceNo LIKE ? \n");
+            params.add("%" + invoiceNo + "%");
+        }
+        if (poNo != null && !poNo.isEmpty()) {
+            sql.append("  AND OrderNumber LIKE ? \n");
+            params.add("%" + poNo + "%");
+        }
+        if (itemNo != null && !itemNo.isEmpty()) {
+            sql.append("  AND RollItem LIKE ? \n");
+            params.add("%" + itemNo + "%");
+        }
+
+        sql.append("  AND SysCreateDate >= ? AND SysCreateDate < ? \n");
+        params.add(fromDate != null && !fromDate.isEmpty() ? fromDate.replace("-", "") : "20200101");
+        params.add(toDate != null && !toDate.isEmpty() ? toDate.replace("-", "") + " 23:59:59" : "20991231");
+
+        // #t1
+        sql.append("SELECT InvDate, SupCode, InvoiceNo, OrderNumber, RollItem, Color, \n");
+        sql.append("  SUM(CAST(CASE WHEN ISNUMERIC(REPLACE(ShipLength, ',', '.') + 'e0') = 1 THEN REPLACE(ShipLength, ',', '.') ELSE '0' END AS float)) YdsRcv, COUNT(QrCode) RollRcv, BatchNo, Width \n");
+        sql.append("INTO #t1 \n");
+        sql.append("FROM #tt GROUP BY InvDate, SupCode, InvoiceNo, OrderNumber, RollItem, Color, BatchNo, Width \n");
+
+        // #t2
+        sql.append("SELECT a.InvDate, a.SupCode, a.InvoiceNo, a.OrderNumber, a.RollItem, a.Color, a.BatchNo, \n");
+        sql.append("  b.InsptWidthE Width, \n");
+        sql.append("  SUM(CAST(CASE WHEN ISNUMERIC(REPLACE(b.InsptLenght, ',', '.') + 'e0') = 1 THEN REPLACE(b.InsptLenght, ',', '.') ELSE '0' END AS float)) YdsCheck, COUNT(a.QrCode) RollCheck, \n");
+        sql.append("  SUM(CAST(CASE WHEN ISNUMERIC(REPLACE(COALESCE(CASE WHEN COALESCE(b.InsptReltPer,'0') = '' THEN '0' ELSE b.GSM END,'0'),',','.') + 'e0') = 1 THEN REPLACE(COALESCE(CASE WHEN COALESCE(b.InsptReltPer,'0') = '' THEN '0' ELSE b.GSM END,'0'),',','.') ELSE '0' END AS float)) Yds20PO, \n");
+        sql.append("  b.Handfeel, b.ColorApp, \n");
+        sql.append("  AVG(CAST(CASE WHEN ISNUMERIC(REPLACE(b.GSM, ',', '.') + 'e0') = 1 THEN REPLACE(b.GSM, ',', '.') ELSE NULL END AS float)) GSM \n");
+        sql.append("INTO #t2 \n");
+        sql.append("FROM #tt a INNER JOIN InlineFBRollInspt b WITH(NOLOCK) ON a.QrCode = b.RollNameID \n");
+        sql.append("GROUP BY a.InvDate, a.SupCode, a.InvoiceNo, a.OrderNumber, a.RollItem, a.Color, a.BatchNo, b.InsptWidthE, b.Handfeel, b.ColorApp \n");
+
+        // #t3
+        sql.append("SELECT a.InvDate, a.SupCode, a.InvoiceNo, a.OrderNumber, a.RollItem, a.Color, \n");
+        sql.append("  a.YdsRcv, a.RollRcv, \n");
+        sql.append("  CASE WHEN b.YdsCheck IS NOT NULL THEN CAST(b.YdsCheck AS VARCHAR) ELSE 'Notcheck' END AS YdsCheck, \n");
+        sql.append("  CASE WHEN b.RollCheck IS NOT NULL THEN CAST(b.RollCheck AS VARCHAR) ELSE 'Notcheck' END AS RollCheck, \n");
+        sql.append("  a.BatchNo, a.Width, \n");
+        sql.append("  CASE WHEN b.Width IS NOT NULL THEN CAST(b.Width AS VARCHAR) ELSE 'Notcheck' END AS WidthAc, \n");
+        sql.append("  b.Yds20PO, \n");
+        sql.append("  CASE WHEN b.Handfeel IS NOT NULL THEN (CASE WHEN b.Handfeel = '1' THEN 'P' ELSE 'F' END) ELSE NULL END AS Handfeel, \n");
+        sql.append("  CASE WHEN b.ColorApp IS NOT NULL THEN (CASE WHEN b.ColorApp = '1' THEN 'P' ELSE 'F' END) ELSE NULL END AS ColorApp, \n");
+        sql.append("  ROUND(b.GSM,0) as GSM \n");
+        sql.append("INTO #t3 \n");
+        sql.append("FROM #t1 a LEFT JOIN #t2 b ON a.SupCode = b.SupCode AND a.InvoiceNo = b.InvoiceNo AND a.OrderNumber = b.OrderNumber AND a.RollItem = b.RollItem AND a.Color = b.Color AND a.BatchNo = b.BatchNo \n");
+
+        // #tDefects
+        sql.append("SELECT InvDate, a.SupCode, a.InvoiceNo, a.OrderNumber, a.RollItem, a.Color, a.BatchNo, \n");
+        sql.append("  SUM(CASE WHEN b.DefectCode = 'DF001' THEN b.SafeQty * b.SafePoint ELSE 0 END) AS DF1, \n");
+        sql.append("  SUM(CASE WHEN b.DefectCode = 'DF002' THEN b.SafeQty * b.SafePoint ELSE 0 END) AS DF2, \n");
+        sql.append("  SUM(CASE WHEN b.DefectCode = 'DF003' THEN b.SafeQty * b.SafePoint ELSE 0 END) AS DF3, \n");
+        sql.append("  SUM(CASE WHEN b.DefectCode = 'DF004' THEN b.SafeQty * b.SafePoint ELSE 0 END) AS DF4, \n");
+        sql.append("  SUM(CASE WHEN b.DefectCode = 'DF005' THEN b.SafeQty * b.SafePoint ELSE 0 END) AS DF5, \n");
+        sql.append("  SUM(CASE WHEN b.DefectCode = 'DF006' THEN b.SafeQty * b.SafePoint ELSE 0 END) AS DF6, \n");
+        sql.append("  SUM(CASE WHEN b.DefectCode = 'DF007' THEN b.SafeQty * b.SafePoint ELSE 0 END) AS DF7, \n");
+        sql.append("  SUM(CASE WHEN b.DefectCode = 'DF008' THEN b.SafeQty * b.SafePoint ELSE 0 END) AS DF8, \n");
+        sql.append("  SUM(CASE WHEN b.DefectCode = 'DF009' THEN b.SafeQty * b.SafePoint ELSE 0 END) AS DF9, \n");
+        sql.append("  SUM(CASE WHEN b.DefectCode = 'DF010' THEN b.SafeQty * b.SafePoint ELSE 0 END) AS DF10, \n");
+        sql.append("  SUM(CASE WHEN b.DefectCode = 'DF011' THEN b.SafeQty * b.SafePoint ELSE 0 END) AS DF11, \n");
+        sql.append("  SUM(CASE WHEN b.DefectCode = 'DF012' THEN b.SafeQty * b.SafePoint ELSE 0 END) AS DF12, \n");
+        sql.append("  SUM(CASE WHEN b.DefectCode = 'DF013' THEN b.SafeQty * b.SafePoint ELSE 0 END) AS DF13, \n");
+        sql.append("  SUM(CASE WHEN b.DefectCode = 'DF015' THEN b.SafeQty * b.SafePoint ELSE 0 END) AS DF15, \n");
+        sql.append("  SUM(CASE WHEN b.DefectCode = 'DF021' THEN b.SafeQty * b.SafePoint ELSE 0 END) AS DF21, \n");
+        sql.append("  SUM(CASE WHEN b.DefectCode = 'DF023' THEN b.SafeQty * b.SafePoint ELSE 0 END) AS DF23  \n");
+        sql.append("INTO #tDefects \n");
+        sql.append("FROM #tt a INNER JOIN ( \n");
+        sql.append("  SELECT RollNameID, DefectCode, \n");
+        sql.append("    CAST(CASE WHEN ISNUMERIC(REPLACE(QtyDefect, ',', '.') + 'e0') = 1 THEN REPLACE(QtyDefect, ',', '.') ELSE '0' END AS float) AS SafeQty, \n");
+        sql.append("    CAST(CASE WHEN ISNUMERIC(REPLACE(DefectPoint, ',', '.') + 'e0') = 1 THEN REPLACE(DefectPoint, ',', '.') ELSE '0' END AS float) AS SafePoint \n");
+        sql.append("  FROM InlineFBRollInsptDefct WITH(NOLOCK) \n");
+        sql.append(") b ON a.QrCode = b.RollNameID \n");
+        sql.append("GROUP BY InvDate, a.SupCode, a.InvoiceNo, a.OrderNumber, a.RollItem, a.Color, a.BatchNo \n");
+
+        // #t5
+        sql.append("SELECT a.*, \n");
+        sql.append("  d.DF1, d.DF2, d.DF3, d.DF4, d.DF5, d.DF6, d.DF7, d.DF8, d.DF9, d.DF10, d.DF11, d.DF12, d.DF13, d.DF15, d.DF21, d.DF23 \n");
+        sql.append("INTO #t5 \n");
+        sql.append("FROM #t3 a LEFT JOIN #tDefects d ON a.SupCode = d.SupCode AND a.InvoiceNo = d.InvoiceNo AND a.OrderNumber = d.OrderNumber AND a.RollItem = d.RollItem AND a.Color = d.Color AND a.BatchNo = d.BatchNo \n");
+
+        // #t6
+        sql.append("SELECT InvDate, a.SupCode, a.InvoiceNo, a.OrderNumber, a.RollItem, a.Color, a.BatchNo, \n");
+        sql.append("  MIN(CONVERT(VARCHAR(10), b.RecoredDate, 120)) AS DateCheck \n");
+        sql.append("INTO #t6 \n");
+        sql.append("FROM #tt a INNER JOIN InlineFBRollInspt b WITH(NOLOCK) ON a.QrCode = b.RollNameID \n");
+        sql.append("GROUP BY InvDate, a.SupCode, a.InvoiceNo, a.OrderNumber, a.RollItem, a.Color, a.BatchNo \n");
+
+        // #t7
+        sql.append("SELECT b.Job, b.Style, b.OrdQty, b.AllocateQty, a.* \n");
+        sql.append("INTO #t7 \n");
+        sql.append("FROM #t5 a LEFT JOIN InlineFBWHJob b WITH(NOLOCK) ON substring(b.Item,1,len(a.RollItem)) = a.RollItem AND a.Color LIKE '%'+reverse(left(reverse(b.Color)+ ' ',charindex(' ',reverse(b.Color) + ' ')))+'%' AND a.OrderNumber = b.PONo \n");
+
+        // #t8
+        sql.append("SELECT DISTINCT a.InvDate, b.DateCheck, a.Job, a.Style AS Syle, a.OrdQty, a.AllocateQty, a.SupCode, a.InvoiceNo, a.OrderNumber, a.RollItem, a.Color, a.YdsRcv, a.RollRcv, a.YdsCheck, a.RollCheck, a.BatchNo, a.Width, a.WidthAc, a.Handfeel, a.ColorApp, a.GSM, \n");
+        sql.append("  CASE WHEN (COALESCE(a.DF1,0)+COALESCE(a.DF2,0)+COALESCE(a.DF3,0)+COALESCE(a.DF4,0)+COALESCE(a.DF5,0)+COALESCE(a.DF6,0)+COALESCE(a.DF7,0)+COALESCE(a.DF8,0)+COALESCE(a.DF9,0)+COALESCE(a.DF10,0)+COALESCE(a.DF11,0)+COALESCE(a.DF12,0)+COALESCE(a.DF13,0)+COALESCE(a.DF15,0)+COALESCE(a.DF21,0)+COALESCE(a.DF23,0)) = 0 THEN NULL \n");
+        sql.append("  ELSE (COALESCE(a.DF1,0)+COALESCE(a.DF2,0)+COALESCE(a.DF3,0)+COALESCE(a.DF4,0)+COALESCE(a.DF5,0)+COALESCE(a.DF6,0)+COALESCE(a.DF7,0)+COALESCE(a.DF8,0)+COALESCE(a.DF9,0)+COALESCE(a.DF10,0)+COALESCE(a.DF11,0)+COALESCE(a.DF12,0)+COALESCE(a.DF13,0)+COALESCE(a.DF15,0)+COALESCE(a.DF21,0)+COALESCE(a.DF23,0)) END AS Point, \n");
+        sql.append("  CASE WHEN a.Yds20PO = 0 THEN NULL ELSE CASE WHEN a.Yds20PO > 0 THEN CONVERT(VARCHAR, a.Yds20PO) ELSE '0' END END AS Yds20PO, \n");
+        sql.append("  a.DF1, a.DF2, a.DF3, a.DF4, a.DF5, a.DF6, a.DF7, a.DF8, a.DF9, a.DF10, a.DF11, a.DF12, a.DF13, a.DF15, a.DF21, a.DF23 \n");
+        sql.append("INTO #t8 \n");
+        sql.append("FROM #t7 a LEFT JOIN #t6 b ON a.SupCode = b.SupCode AND a.InvoiceNo = b.InvoiceNo AND a.OrderNumber = b.OrderNumber AND a.RollItem = b.RollItem AND a.Color = b.Color AND a.BatchNo = b.BatchNo \n");
+
+        // #t9
+        sql.append("SELECT a.*, b.ItemMoisture AS StandardMS, b.PointAgv \n");
+        sql.append("INTO #t9 \n");
+        sql.append("FROM #t8 a LEFT JOIN InlineFBStandardMoisture b WITH(NOLOCK) ON a.RollItem = b.ItemCode \n");
+
+        // #t10
+        sql.append("SELECT DISTINCT b.OrderNumber, b.RollItem, b.Color, \n");
+        sql.append("  CASE WHEN COALESCE(a.Actual_Measured_Moisture,'0') <> '0' THEN a.Actual_Measured_Moisture ELSE COALESCE(a.Actual_Measured_Moisture,'0') END AS Ms \n");
+        sql.append("INTO #t10 \n");
+        sql.append("FROM InlineFBRollInspt a WITH(NOLOCK) INNER JOIN InlineFBWHPkList b WITH(NOLOCK) ON a.RollNameID = b.QrCode \n");
+        sql.append("WHERE 1=1 ");
+        if (!isAdmin && factory != null) {
+            sql.append(" AND a.Fac = ? \n");
+            params.add(factory.trim());
+        }
+
+        // #t11
+        sql.append("SELECT DISTINCT a.*, CAST(b.atadate AS VARCHAR(30)) AS atadate \n");
+        sql.append("INTO #t11 \n");
+        sql.append("FROM ( \n");
+        sql.append("  SELECT a.InvDate, a.DateCheck, a.Job, a.Syle, a.OrdQty, a.AllocateQty, a.SupCode, a.InvoiceNo, a.OrderNumber, a.RollItem, a.Color, a.YdsRcv, a.RollRcv, a.YdsCheck, a.RollCheck, a.BatchNo, a.Width, a.WidthAc, a.Handfeel, a.ColorApp, a.GSM, a.Point, a.Yds20PO, a.DF1, a.DF2, a.DF3, a.DF4, a.DF5, a.DF6, a.DF7, a.DF8, a.DF9, a.DF10, a.DF11, a.DF12, a.DF13, a.DF15, a.DF21, a.DF23, a.StandardMS, \n");
+        sql.append("  (SELECT TOP 1 Ms FROM #t10 WHERE OrderNumber = a.OrderNumber AND RollItem = a.RollItem AND Color = a.Color) AS AcMs, \n");
+        sql.append("  a.PointAgv, 0 AS FBTime \n");
+        sql.append("  FROM #t9 a \n");
+        sql.append(") a \n");
+        sql.append("LEFT JOIN SecurityReport.dbo.purvtrx b WITH(NOLOCK) ON a.OrderNumber = b.puorderno COLLATE SQL_Latin1_General_CP1_CI_AS AND a.InvoiceNo = b.docref COLLATE SQL_Latin1_General_CP1_CI_AS \n");
+
+        // Final Select
+        sql.append("SELECT DISTINCT a.*, b.Season \n");
+        sql.append("FROM ( \n");
+        sql.append("  SELECT DISTINCT a.*, b.Description \n");
+        sql.append("  FROM #t11 a LEFT JOIN SecurityReport.dbo.puoitem b WITH(NOLOCK) ON a.OrderNumber = b.PuOrderNo COLLATE SQL_Latin1_General_CP1_CI_AS AND b.MatrCode COLLATE SQL_Latin1_General_CP1_CI_AS LIKE a.RollItem+'%' \n");
+        sql.append(") a \n");
+        sql.append("LEFT JOIN acc_puomstr b WITH(NOLOCK) ON a.OrderNumber = b.PuOrderNo \n");
+        sql.append("ORDER BY a.DateCheck DESC, a.InvoiceNo DESC \n");
+
+        return jdbcTemplate.queryForList(sql.toString(), params.toArray());
+    }
+}
