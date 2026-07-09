@@ -2,8 +2,9 @@ package com.trax.eco.rdml.controller;
 
 import com.trax.eco.rdml.dto.ItemDto;
 import com.trax.eco.rdml.dto.ScanOutRequest;
-import com.trax.eco.rdml.entity.ItemScanLog;
+import com.trax.eco.rdml.dto.AiExtractResult;
 import com.trax.eco.rdml.service.ItemService;
+import com.trax.eco.rdml.service.AiStickerService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.http.HttpHeaders;
@@ -22,27 +23,37 @@ import java.util.Map;
 public class ItemController {
 
     private final ItemService itemService;
+    private final AiStickerService aiStickerService;
 
-    // GET /api/rd-items?itemType=FABRIC&keyword=&category=&supplierName=&origin=&location=&holder=&page=0&size=20
+    // GET /api/rd-items?itemType=FABRIC&keyword=&category=&supplierName=&origin=&location=&page=0&size=20
     @GetMapping
     public ResponseEntity<Page<ItemDto>> list(
             @RequestParam(value = "itemType", required = false) String itemType,
             @RequestParam(value = "keyword", required = false) String keyword,
+            @RequestParam(value = "itemCode", required = false) String itemCode,
             @RequestParam(value = "category", required = false) String category,
             @RequestParam(value = "supplierName", required = false) String supplierName,
+            @RequestParam(value = "color", required = false) String color,
             @RequestParam(value = "origin", required = false) String origin,
             @RequestParam(value = "location", required = false) String location,
             @RequestParam(value = "holder", required = false) String holder,
+            @RequestParam(value = "parentId", required = false) Long parentId,
             @RequestParam(value = "page", defaultValue = "0") int page,
             @RequestParam(value = "size", defaultValue = "20") int size
     ) {
-        return ResponseEntity.ok(itemService.search(itemType, keyword, category, supplierName, origin, location, holder, page, size));
+        return ResponseEntity.ok(itemService.search(itemType, keyword, itemCode, category, supplierName, color, origin, location, holder, parentId, page, size));
     }
 
     // GET /api/items/{id}
     @GetMapping("/{id}")
     public ResponseEntity<ItemDto> getById(@PathVariable Long id) {
         return ResponseEntity.ok(itemService.getById(id));
+    }
+
+    // GET /api/rd-items/{id}/children
+    @GetMapping("/{id}/children")
+    public ResponseEntity<List<ItemDto>> getChildren(@PathVariable Long id) {
+        return ResponseEntity.ok(itemService.getChildren(id));
     }
 
     // GET /api/items/qr/{qrCode}
@@ -77,10 +88,38 @@ public class ItemController {
         return ResponseEntity.ok().build();
     }
 
-    // GET /api/items/{id}/scan-logs
+    // POST /api/items/{id}/scan-in
+    @PostMapping("/{id}/scan-in")
+    public ResponseEntity<Void> scanIn(@PathVariable Long id, @RequestBody ScanOutRequest req) {
+        itemService.scanIn(id, req);
+        return ResponseEntity.ok().build();
+    }
+
+    // GET /api/rd-items/{id}/scan-logs
     @GetMapping("/{id}/scan-logs")
-    public ResponseEntity<List<ItemScanLog>> scanLogs(@PathVariable Long id) {
+    public ResponseEntity<List<com.trax.eco.rdml.dto.ScanLogDto>> scanLogs(@PathVariable Long id) {
         return ResponseEntity.ok(itemService.getScanLogs(id));
+    }
+
+    // GET /api/rd-items/history/recent
+    @GetMapping("/history/recent")
+    public ResponseEntity<List<com.trax.eco.rdml.dto.ScanLogDto>> recentScanLogs() {
+        return ResponseEntity.ok(itemService.getRecentScanLogs());
+    }
+
+    // GET /api/rd-items/history
+    @GetMapping("/history")
+    public ResponseEntity<Page<com.trax.eco.rdml.dto.ScanLogDto>> searchScanLogs(
+            @RequestParam(value = "startDate", required = false) @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE_TIME) java.time.LocalDateTime startDate,
+            @RequestParam(value = "endDate", required = false) @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE_TIME) java.time.LocalDateTime endDate,
+            @RequestParam(value = "itemType", required = false) String itemType,
+            @RequestParam(value = "actionType", required = false) String actionType,
+            @RequestParam(value = "keyword", required = false) String keyword,
+            @RequestParam(value = "page", defaultValue = "0") int page,
+            @RequestParam(value = "size", defaultValue = "20") int size
+    ) {
+        org.springframework.data.domain.Pageable pageable = org.springframework.data.domain.PageRequest.of(page, size);
+        return ResponseEntity.ok(itemService.searchScanLogs(startDate, endDate, itemType, actionType, keyword, pageable));
     }
 
     // POST /api/items/upload-image
@@ -95,8 +134,16 @@ public class ItemController {
         }
     }
 
-    // GET /api/items/images/{filename}
-    @GetMapping(value = "/images/{filename}", produces = {MediaType.IMAGE_JPEG_VALUE, MediaType.IMAGE_PNG_VALUE})
+    // POST /api/rd-items/extract-sticker
+    @PostMapping("/extract-sticker")
+    public ResponseEntity<AiExtractResult> extractSticker(
+            @RequestParam("file") MultipartFile file,
+            @RequestParam("itemType") String itemType) {
+        return ResponseEntity.ok(aiStickerService.extractSticker(file, itemType));
+    }
+
+    // GET /api/rd-items/images/{filename}
+    @GetMapping(value = "/images/{filename:.+}", produces = {MediaType.IMAGE_JPEG_VALUE, MediaType.IMAGE_PNG_VALUE})
     public ResponseEntity<byte[]> serveImage(@PathVariable String filename) {
         try {
             byte[] imageBytes = itemService.getImageBytes(filename);
@@ -108,18 +155,27 @@ public class ItemController {
         }
     }
 
+    // GET /api/rd-items/options?field={field}
+    @GetMapping("/options")
+    public ResponseEntity<List<String>> getOptions(@RequestParam("field") String field) {
+        return ResponseEntity.ok(itemService.getOptions(field));
+    }
+
+    // GET /api/rd-items/check-duplicate?itemCode={itemCode}&itemType={itemType}&excludeId={excludeId}
+    @GetMapping("/check-duplicate")
+    public ResponseEntity<Boolean> checkDuplicate(
+            @RequestParam("itemCode") String itemCode,
+            @RequestParam("itemType") String itemType,
+            @RequestParam(value = "excludeId", required = false) Long excludeId) {
+        return ResponseEntity.ok(itemService.checkDuplicateCode(itemCode, itemType, excludeId));
+    }
+
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(ItemController.class);
+
     // Global error handler
     @ExceptionHandler(RuntimeException.class)
     public ResponseEntity<Map<String, String>> handleError(RuntimeException e) {
-        try {
-            java.nio.file.Files.writeString(
-                java.nio.file.Paths.get("logs/my_error.txt"), 
-                e.getClass().getName() + ": " + e.getMessage() + "\n" + java.util.Arrays.toString(e.getStackTrace()),
-                java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.TRUNCATE_EXISTING
-            );
-        } catch (Exception ex) {
-            // ignore
-        }
+        log.error("Unhandled exception in ItemController", e);
         return ResponseEntity.badRequest().body(Map.of("error", e.getMessage() != null ? e.getMessage() : "Unknown error"));
     }
 }

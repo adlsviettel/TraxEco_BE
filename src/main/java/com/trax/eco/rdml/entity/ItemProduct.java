@@ -46,16 +46,19 @@ public class ItemProduct {
     @Column(length = 50)
     private String size;
 
+    @Column(length = 50)
+    private String gender;
+
     @Column(name = "pattern_marker", length = 100)
     private String patternMarker;
 
     @Column(length = 100)
     private String allocation;
 
-    @Column(name = "main_composition", length = 255)
+    @Column(name = "main_composition", columnDefinition = "NVARCHAR(MAX)")
     private String mainComposition;
 
-    @Column(name = "lining_composition", length = 255)
+    @Column(name = "lining_composition", columnDefinition = "NVARCHAR(MAX)")
     private String liningComposition;
 
     @Column(name = "fob_price", precision = 12, scale = 2)

@@ -31,6 +31,9 @@ public class ItemFabric {
     @Column(length = 255)
     private String composition;
 
+    @Column(name = "composition_detail", columnDefinition = "NVARCHAR(MAX)")
+    private String compositionDetail;
+
     @Column(name = "`function`", length = 255)
     private String function;
 
@@ -40,12 +43,10 @@ public class ItemFabric {
     @Column(name = "cuttable_width", precision = 10, scale = 2)
     private BigDecimal cuttableWidth;
 
-    @Column(name = "color_name", length = 100)
+    @Column(name = "color_name", length = 255)
     private String colorName;
 
-    // Mindmap: Specification > Description (pre-defined option box, e.g. "30% POLYESTER 50% NYLON 20% SPANDEX")
-    // This is DIFFERENT from Composition (Synthetic/Natural/Natural blend)
-    @Column(name = "composition_detail", columnDefinition = "NVARCHAR(MAX)")
-    private String compositionDetail;
+    @Column(name = "has_sy")
+    private Boolean hasSy;
 }
 

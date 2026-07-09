@@ -9,5 +9,6 @@ public class ScanOutRequest {
     private String holder;           // required
     private BigDecimal qtyChanged;   // required, positive = taken out
     private String note;
+    private String photoUrl;
 }
 

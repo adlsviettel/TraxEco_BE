@@ -22,7 +22,7 @@ public class MasterItem {
     @Column(name = "item_type", nullable = false, length = 50)
     private String itemType;
 
-    @Column(nullable = false, length = 255)
+    @Column(length = 255)
     private String name;
 
     @Column(columnDefinition = "NVARCHAR(MAX)")

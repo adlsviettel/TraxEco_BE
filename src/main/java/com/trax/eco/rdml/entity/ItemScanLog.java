@@ -45,5 +45,8 @@ public class ItemScanLog {
 
     @Column(name = "scanned_by", length = 100)
     private String scannedBy;
+
+    @Column(name = "photo_url", length = 500)
+    private String photoUrl;
 }
 

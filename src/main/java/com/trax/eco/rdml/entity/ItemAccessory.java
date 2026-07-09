@@ -22,7 +22,7 @@ public class ItemAccessory {
     @JoinColumn(name = "item_id")
     private Item item;
 
-    @Column(length = 255)
+    @Column(name = "category", length = 255)
     private String specification;
 
     @Column(length = 255)

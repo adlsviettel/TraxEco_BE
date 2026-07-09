@@ -22,10 +22,12 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -42,11 +44,13 @@ public class ItemService {
     private final jakarta.persistence.EntityManager entityManager;
 
     private static final Logger logger = LoggerFactory.getLogger(ItemService.class);
-    private static final String UPLOAD_DIR = "\\\\192.168.1.248\\qc f1\\RDMaterialLib\\item_images";
+    
+    @org.springframework.beans.factory.annotation.Value("${app.upload.dir:\\\\192.168.1.248\\qc f1\\RDMaterialLib\\item_images}")
+    private String uploadDir;
 
     public Map<String, Object> uploadImage(MultipartFile file) throws Exception {
         try {
-            Path uploadPath = Paths.get(UPLOAD_DIR);
+            Path uploadPath = Paths.get(uploadDir);
             if (!Files.exists(uploadPath)) {
                 Files.createDirectories(uploadPath); 
             }
@@ -74,65 +78,97 @@ public class ItemService {
     }
 
     public byte[] getImageBytes(String filename) throws Exception {
-        Path filePath = Paths.get(UPLOAD_DIR).resolve(filename).normalize();
+        Path filePath = Paths.get(uploadDir).resolve(filename).normalize();
         return Files.readAllBytes(filePath);
     }
 
-    // ── List / Search ─────────────────────────────────────
     @Transactional(readOnly = true)
-    public Page<ItemDto> search(String itemType, String keyword, String category,
-                                String supplierName, String origin, String location,
-                                String holder, int page, int size) {
+    public Page<ItemDto> search(String itemType, String keyword, String itemCode, String category,
+                                String supplierName, String color, String origin, String location,
+                                String holder, Long parentId, int page, int size) {
         String it  = nullIfBlank(itemType);
         String kw  = nullIfBlank(keyword);
+        String ic  = nullIfBlank(itemCode);
         String cat = nullIfBlank(category);
         String sup = nullIfBlank(supplierName);
+        String col = nullIfBlank(color);
         String ori = nullIfBlank(origin);
         String loc = nullIfBlank(location);
         String hld = nullIfBlank(holder);
 
-        StringBuilder jpql = new StringBuilder("SELECT i FROM Item i WHERE i.isDeleted = false");
+        StringBuilder jpql = new StringBuilder("SELECT i FROM Item i");
+        if (col != null) {
+            jpql.append(" LEFT JOIN i.fabric f LEFT JOIN i.accessory a LEFT JOIN i.product p");
+        }
+        jpql.append(" WHERE i.isDeleted = false");
         Map<String, Object> params = new HashMap<>();
 
         if (it != null) {
             jpql.append(" AND i.itemType = :itemType");
             params.put("itemType", it);
         }
+        if (parentId != null) {
+            jpql.append(" AND i.parentId = :parentId");
+            params.put("parentId", parentId);
+        }
         if (kw != null) {
             jpql.append(" AND (LOWER(i.name) LIKE LOWER(:kw) OR LOWER(i.itemCode) LIKE LOWER(:kw))");
             params.put("kw", "%" + kw.trim() + "%");
         }
+
+        addLikeOrCondition(jpql, params, "ic", "itemCode", ic);
         if (cat != null) {
-            jpql.append(" AND LOWER(i.category) LIKE LOWER(:cat)");
-            params.put("cat", "%" + cat.trim() + "%");
+            if ("GARMENT".equalsIgnoreCase(cat)) {
+                jpql.append(" AND (LOWER(i.category) LIKE :cat OR i.category IS NULL OR i.category = '')");
+                params.put("cat", "%garment%");
+            } else {
+                addLikeOrCondition(jpql, params, "cat", "category", cat);
+            }
         }
-        if (sup != null) {
-            jpql.append(" AND LOWER(i.supplierName) LIKE LOWER(:sup)");
-            params.put("sup", "%" + sup.trim() + "%");
-        }
-        if (ori != null) {
-            jpql.append(" AND LOWER(i.origin) LIKE LOWER(:ori)");
-            params.put("ori", "%" + ori.trim() + "%");
-        }
-        if (loc != null) {
-            jpql.append(" AND LOWER(i.location) LIKE LOWER(:loc)");
-            params.put("loc", "%" + loc.trim() + "%");
-        }
-        if (hld != null) {
-            jpql.append(" AND LOWER(i.holder) LIKE LOWER(:hld)");
-            params.put("hld", "%" + hld.trim() + "%");
+        addLikeOrCondition(jpql, params, "sup", "supplierName", sup);
+
+        if (col != null) {
+            String cleanedValue = col.trim();
+            if (cleanedValue.startsWith("[") && cleanedValue.endsWith("]")) {
+                cleanedValue = cleanedValue.substring(1, cleanedValue.length() - 1);
+            }
+            String[] parts = cleanedValue.split(",");
+            if (parts.length == 1) {
+                jpql.append(" AND (LOWER(f.colorName) LIKE LOWER(:col) OR LOWER(a.color) LIKE LOWER(:col) OR LOWER(p.color) LIKE LOWER(:col))");
+                params.put("col", "%" + parts[0].trim() + "%");
+            } else {
+                jpql.append(" AND (");
+                for (int i = 0; i < parts.length; i++) {
+                    if (i > 0) jpql.append(" OR ");
+                    String pAlias = "col" + i;
+                    jpql.append("(LOWER(f.colorName) LIKE LOWER(:").append(pAlias)
+                        .append(") OR LOWER(a.color) LIKE LOWER(:").append(pAlias)
+                        .append(") OR LOWER(p.color) LIKE LOWER(:").append(pAlias).append("))");
+                    params.put(pAlias, "%" + parts[i].trim() + "%");
+                }
+                jpql.append(")");
+            }
         }
 
+        addLikeOrCondition(jpql, params, "ori", "origin", ori);
+        addLikeOrCondition(jpql, params, "loc", "location", loc);
+        addLikeOrCondition(jpql, params, "hld", "holder", hld);
+
+        // 1. COUNT Query to get total elements
+        String countJpql = jpql.toString().replace("SELECT i FROM Item i", "SELECT COUNT(i) FROM Item i");
+        jakarta.persistence.TypedQuery<Long> countQuery = entityManager.createQuery(countJpql, Long.class);
+        params.forEach(countQuery::setParameter);
+        long total = countQuery.getSingleResult();
+
+        // 2. Add Order By and Fetch all matching items for in-memory pagination (to support SQL Server 2008 EOL offset incompatibility)
         jpql.append(" ORDER BY i.createdAt DESC");
-
         jakarta.persistence.TypedQuery<Item> query = entityManager.createQuery(jpql.toString(), Item.class);
         params.forEach(query::setParameter);
-
-        List<Item> all = query.getResultList();
-        long total = all.size();
-        int fromIdx = Math.min(page * size, (int) total);
-        int toIdx   = Math.min(fromIdx + size, (int) total);
-        List<Item> paged = all.subList(fromIdx, toIdx);
+        
+        List<Item> allItems = query.getResultList();
+        int fromIndex = Math.min(page * size, allItems.size());
+        int toIndex = Math.min(fromIndex + size, allItems.size());
+        List<Item> paged = allItems.subList(fromIndex, toIndex);
 
         org.springframework.data.domain.Sort sort = org.springframework.data.domain.Sort.by("createdAt").descending();
         Pageable pageable = PageRequest.of(page, size, sort);
@@ -156,16 +192,28 @@ public class ItemService {
         return toDto(item);
     }
 
+    @Transactional(readOnly = true)
+    public List<ItemDto> getChildren(Long parentId) {
+        return itemRepo.findByParentIdAndIsDeletedFalse(parentId)
+                .stream()
+                .map(this::toDto)
+                .collect(Collectors.toList());
+    }
+
     // ── Create ────────────────────────────────────────────
     @Transactional
     public ItemDto create(ItemDto dto) {
-        MasterItem master = MasterItem.builder()
-                .itemType(dto.getItemType() != null ? dto.getItemType() : "FABRIC")
-                .name(dto.getName())
-                .description(dto.getDescription())
-                .isDeleted(false)
-                .build();
-        master = masterItemRepo.save(master);
+        MasterItem master = null;
+        if ((dto.getName() != null && !dto.getName().trim().isEmpty()) || 
+            (dto.getDescription() != null && !dto.getDescription().trim().isEmpty())) {
+            master = MasterItem.builder()
+                    .itemType(dto.getItemType() != null ? dto.getItemType() : "FABRIC")
+                    .name(dto.getName())
+                    .description(dto.getDescription())
+                    .isDeleted(false)
+                    .build();
+            master = masterItemRepo.save(master);
+        }
 
         Item item = Item.builder()
                 .masterItem(master)
@@ -183,7 +231,14 @@ public class ItemService {
                 .moqMcqUnit(dto.getMoqMcqUnit())
                 .mcqSurcharge(dto.getMcqSurcharge())
                 .moqSurcharge(dto.getMoqSurcharge())
+                .leadTime(dto.getLeadTime())
+                .surchargeStr(dto.getSurchargeStr())
+                .leadtimeWithGreige(dto.getLeadtimeWithGreige())
+                .leadtimeWithoutGreige(dto.getLeadtimeWithoutGreige())
+                .customer(dto.getCustomer())
+                .priceHistory(dto.getPriceHistory())
                 .quantity(dto.getQuantity() != null ? dto.getQuantity() : BigDecimal.ZERO)
+                .quantityUnit(dto.getQuantityUnit())
                 .location(dto.getLocation())
                 .mainImage(dto.getMainImage())
                 .stickerImage(dto.getStickerImage())
@@ -202,6 +257,26 @@ public class ItemService {
         Item item = itemRepo.findByIdAndIsDeletedFalse(id)
                 .orElseThrow(() -> new RuntimeException("Item not found: " + id));
         applyChanges(item, dto);
+        
+        if (item.getMasterItem() != null) {
+            MasterItem master = item.getMasterItem();
+            master.setName(dto.getName());
+            master.setDescription(dto.getDescription());
+            masterItemRepo.save(master);
+        } else {
+            if ((dto.getName() != null && !dto.getName().trim().isEmpty()) || 
+                (dto.getDescription() != null && !dto.getDescription().trim().isEmpty())) {
+                MasterItem master = MasterItem.builder()
+                        .itemType(dto.getItemType() != null ? dto.getItemType() : item.getItemType())
+                        .name(dto.getName())
+                        .description(dto.getDescription())
+                        .isDeleted(false)
+                        .build();
+                master = masterItemRepo.save(master);
+                item.setMasterItem(master);
+            }
+        }
+        
         itemRepo.save(item);
         saveExtensions(item, dto);
         return toDto(item);
@@ -230,6 +305,8 @@ public class ItemService {
         }
 
         item.setQuantity(current.subtract(change));
+        BigDecimal currentBorrowed = item.getBorrowedQty() != null ? item.getBorrowedQty() : BigDecimal.ZERO;
+        item.setBorrowedQty(currentBorrowed.add(change));
         itemRepo.save(item);
 
         ItemScanLog log = ItemScanLog.builder()
@@ -239,36 +316,170 @@ public class ItemService {
                 .holder(req.getHolder())
                 .locationFrom(item.getLocation())
                 .note(req.getNote())
+                .photoUrl(req.getPhotoUrl())
+                .build();
+        scanLogRepo.save(log);
+    }
+
+    // ── Scan In ───────────────────────────────────────────
+    @Transactional
+    public void scanIn(Long id, ScanOutRequest req) {
+        Item item = itemRepo.findByIdAndIsDeletedFalse(id)
+                .orElseThrow(() -> new RuntimeException("Item not found: " + id));
+
+        BigDecimal current = item.getQuantity() != null ? item.getQuantity() : BigDecimal.ZERO;
+        BigDecimal change = req.getQtyChanged() != null ? req.getQtyChanged() : BigDecimal.ONE;
+
+        BigDecimal currentBorrowed = item.getBorrowedQty() != null ? item.getBorrowedQty() : BigDecimal.ZERO;
+        if (currentBorrowed.compareTo(change) < 0) {
+            throw new RuntimeException("Scan In quantity exceeds currently borrowed quantity. (Borrowed: " + currentBorrowed + ")");
+        }
+
+        item.setQuantity(current.add(change));
+        item.setBorrowedQty(currentBorrowed.subtract(change));
+        itemRepo.save(item);
+
+        ItemScanLog log = ItemScanLog.builder()
+                .item(item)
+                .action("SCAN_IN")
+                .qtyChanged(change)
+                .holder(req.getHolder())
+                .locationFrom(item.getLocation())
+                .note(req.getNote())
+                .photoUrl(req.getPhotoUrl())
                 .build();
         scanLogRepo.save(log);
     }
 
     @Transactional(readOnly = true)
-    public List<ItemScanLog> getScanLogs(Long itemId) {
-        return scanLogRepo.findByItemIdOrderByScannedAtDesc(itemId);
+    public List<com.trax.eco.rdml.dto.ScanLogDto> getScanLogs(Long itemId) {
+        return scanLogRepo.findByItemIdOrderByScannedAtDesc(itemId)
+                .stream()
+                .map(this::mapToScanLogDto)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<com.trax.eco.rdml.dto.ScanLogDto> getRecentScanLogs() {
+        return scanLogRepo.findTop20ByOrderByScannedAtDesc()
+                .stream()
+                .map(this::mapToScanLogDto)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public Page<com.trax.eco.rdml.dto.ScanLogDto> searchScanLogs(LocalDateTime startDate, LocalDateTime endDate, String itemType, String actionType, String keyword, Pageable pageable) {
+        List<com.trax.eco.rdml.dto.ScanLogDto> allLogs = scanLogRepo.searchLogs(startDate, endDate, itemType, actionType, keyword);
+        int page = pageable.getPageNumber();
+        int size = pageable.getPageSize();
+        int fromIndex = Math.min(page * size, allLogs.size());
+        int toIndex = Math.min(fromIndex + size, allLogs.size());
+        List<com.trax.eco.rdml.dto.ScanLogDto> paged = allLogs.subList(fromIndex, toIndex);
+        return new PageImpl<>(paged, pageable, allLogs.size());
+    }
+
+    @Transactional(readOnly = true)
+    public List<String> getOptions(String field) {
+        if ("usage".equals(field)) {
+            List<String> compositions = entityManager.createQuery(
+                "SELECT p.mainComposition FROM ItemProduct p WHERE p.mainComposition IS NOT NULL AND p.mainComposition != ''", 
+                String.class
+            ).getResultList();
+            java.util.Set<String> usages = new java.util.LinkedHashSet<>();
+            usages.add("Main Fabric");
+            usages.add("Lining Fabric");
+            usages.add("Accessory");
+            com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+            for (String comp : compositions) {
+                if (comp.startsWith("[")) {
+                    try {
+                        com.fasterxml.jackson.databind.JsonNode root = mapper.readTree(comp);
+                        if (root.isArray()) {
+                            for (com.fasterxml.jackson.databind.JsonNode node : root) {
+                                com.fasterxml.jackson.databind.JsonNode uNode = node.get("usage");
+                                if (uNode != null && uNode.isTextual()) {
+                                    String u = uNode.asText().trim();
+                                    if (!u.isEmpty()) {
+                                        usages.add(u);
+                                    }
+                                }
+                            }
+                        }
+                    } catch (Exception e) {
+                        // ignore
+                    }
+                }
+            }
+            return new java.util.ArrayList<>(usages);
+        }
+
+        // Product fields
+        if ("garmentCategory".equals(field)) {
+            return entityManager.createQuery("SELECT DISTINCT p.garmentCategory FROM ItemProduct p WHERE p.garmentCategory IS NOT NULL AND p.garmentCategory != ''", String.class).getResultList();
+        }
+        if ("sportCategory".equals(field)) {
+            return entityManager.createQuery("SELECT DISTINCT p.sportCategory FROM ItemProduct p WHERE p.sportCategory IS NOT NULL AND p.sportCategory != ''", String.class).getResultList();
+        }
+        if ("sampleStage".equals(field)) {
+            return entityManager.createQuery("SELECT DISTINCT p.sampleStage FROM ItemProduct p WHERE p.sampleStage IS NOT NULL AND p.sampleStage != ''", String.class).getResultList();
+        }
+        if ("allocation".equals(field)) {
+            return entityManager.createQuery("SELECT DISTINCT p.allocation FROM ItemProduct p WHERE p.allocation IS NOT NULL AND p.allocation != ''", String.class).getResultList();
+        }
+
+        // Fabric fields
+        if ("structure".equals(field)) {
+            return entityManager.createQuery("SELECT DISTINCT f.structure FROM ItemFabric f WHERE f.structure IS NOT NULL AND f.structure != ''", String.class).getResultList();
+        }
+
+        // Common Item fields
+        if ("currency".equals(field)) {
+            return entityManager.createQuery("SELECT DISTINCT i.currency FROM Item i WHERE i.currency IS NOT NULL AND i.currency != '' AND i.isDeleted = false", String.class).getResultList();
+        }
+        if ("unit".equals(field)) {
+            return entityManager.createQuery("SELECT DISTINCT i.priceUnit FROM Item i WHERE i.priceUnit IS NOT NULL AND i.priceUnit != '' AND i.isDeleted = false", String.class).getResultList();
+        }
+        if ("moq_unit".equals(field)) {
+            return entityManager.createQuery("SELECT DISTINCT i.moqMcqUnit FROM Item i WHERE i.moqMcqUnit IS NOT NULL AND i.moqMcqUnit != '' AND i.isDeleted = false", String.class).getResultList();
+        }
+        if ("accessoryCategory".equals(field)) {
+            return entityManager.createQuery("SELECT DISTINCT i.category FROM Item i WHERE i.itemType = 'ACCESSORY' AND i.category IS NOT NULL AND i.category != '' AND i.isDeleted = false", String.class).getResultList();
+        }
+
+        if (!java.util.Arrays.asList("category", "supplierName", "origin", "location").contains(field)) {
+            return java.util.Collections.emptyList();
+        }
+        return entityManager.createQuery("SELECT DISTINCT i." + field + " FROM Item i WHERE i." + field + " IS NOT NULL AND i." + field + " != '' AND i.isDeleted = false", String.class).getResultList();
     }
 
     // ── Helpers ───────────────────────────────────────────
     private void applyChanges(Item item, ItemDto dto) {
         if (dto.getItemCode() != null) item.setItemCode(dto.getItemCode());
-        if (dto.getName() != null) item.setName(dto.getName());
-        if (dto.getDescription() != null) item.setDescription(dto.getDescription());
-        if (dto.getCategory() != null) item.setCategory(dto.getCategory());
-        if (dto.getSupplierName() != null) item.setSupplierName(dto.getSupplierName());
-        if (dto.getOrigin() != null) item.setOrigin(dto.getOrigin());
-        if (dto.getPrice() != null) item.setPrice(dto.getPrice());
+        item.setName(nullIfBlank(dto.getName()));
+        item.setDescription(nullIfBlank(dto.getDescription()));
+        item.setCategory(nullIfBlank(dto.getCategory()));
+        item.setSupplierName(nullIfBlank(dto.getSupplierName()));
+        item.setOrigin(nullIfBlank(dto.getOrigin()));
+        item.setPrice(dto.getPrice());
         if (dto.getCurrency() != null) item.setCurrency(dto.getCurrency());
-        if (dto.getPriceUnit() != null) item.setPriceUnit(dto.getPriceUnit());
-        if (dto.getMoqMcq() != null) item.setMoqMcq(dto.getMoqMcq());
-        if (dto.getMoqMcqUnit() != null) item.setMoqMcqUnit(dto.getMoqMcqUnit());
-        if (dto.getMcqSurcharge() != null) item.setMcqSurcharge(dto.getMcqSurcharge());
-        if (dto.getMoqSurcharge() != null) item.setMoqSurcharge(dto.getMoqSurcharge());
+        item.setPriceUnit(nullIfBlank(dto.getPriceUnit()));
+        item.setMoqMcq(nullIfBlank(dto.getMoqMcq()));
+        item.setMoqMcqUnit(nullIfBlank(dto.getMoqMcqUnit()));
+        item.setMcqSurcharge(dto.getMcqSurcharge());
+        item.setMoqSurcharge(dto.getMoqSurcharge());
+        item.setLeadTime(nullIfBlank(dto.getLeadTime()));
+        item.setSurchargeStr(nullIfBlank(dto.getSurchargeStr()));
+        item.setLeadtimeWithGreige(nullIfBlank(dto.getLeadtimeWithGreige()));
+        item.setLeadtimeWithoutGreige(nullIfBlank(dto.getLeadtimeWithoutGreige()));
+        item.setCustomer(nullIfBlank(dto.getCustomer()));
+        item.setPriceHistory(nullIfBlank(dto.getPriceHistory()));
         if (dto.getQuantity() != null) item.setQuantity(dto.getQuantity());
-        if (dto.getLocation() != null) item.setLocation(dto.getLocation());
-        if (dto.getMainImage() != null) item.setMainImage(dto.getMainImage());
-        if (dto.getStickerImage() != null) item.setStickerImage(dto.getStickerImage());
-        if (dto.getHolder() != null) item.setHolder(dto.getHolder());
-        if (dto.getRemark() != null) item.setRemark(dto.getRemark());
+        item.setQuantityUnit(nullIfBlank(dto.getQuantityUnit()));
+        item.setLocation(nullIfBlank(dto.getLocation()));
+        item.setMainImage(nullIfBlank(dto.getMainImage()));
+        item.setStickerImage(nullIfBlank(dto.getStickerImage()));
+        item.setHolder(nullIfBlank(dto.getHolder()));
+        item.setRemark(nullIfBlank(dto.getRemark()));
     }
 
     private void saveExtensions(Item item, ItemDto dto) {
@@ -311,6 +522,7 @@ public class ItemService {
             p.setSampleStage(dto.getProduct().getSampleStage());
             p.setColor(dto.getProduct().getColor());
             p.setSize(dto.getProduct().getSize());
+            p.setGender(dto.getProduct().getGender());
             p.setPatternMarker(dto.getProduct().getPatternMarker());
             p.setAllocation(dto.getProduct().getAllocation());
             p.setMainComposition(dto.getProduct().getMainComposition());
@@ -350,7 +562,14 @@ public class ItemService {
         dto.setMoqMcqUnit(item.getMoqMcqUnit());
         dto.setMcqSurcharge(item.getMcqSurcharge());
         dto.setMoqSurcharge(item.getMoqSurcharge());
+        dto.setLeadTime(item.getLeadTime());
+        dto.setSurchargeStr(item.getSurchargeStr());
+        dto.setLeadtimeWithGreige(item.getLeadtimeWithGreige());
+        dto.setLeadtimeWithoutGreige(item.getLeadtimeWithoutGreige());
+        dto.setCustomer(item.getCustomer());
+        dto.setPriceHistory(item.getPriceHistory());
         dto.setQuantity(item.getQuantity());
+        dto.setQuantityUnit(item.getQuantityUnit());
         dto.setLocation(item.getLocation());
         dto.setHolder(item.getHolder());
         dto.setRemark(item.getRemark());
@@ -358,8 +577,13 @@ public class ItemService {
         dto.setCreatedAt(item.getCreatedAt());
         dto.setUpdatedAt(item.getUpdatedAt());
         dto.setQrCode(item.getQrCode());
+        dto.setParentId(item.getParentId());
 
-        fabricRepo.findByItemId(item.getId()).ifPresent(f -> {
+        Long fabricQueryId = item.getId();
+        if (item.getParentId() != null && "YARDAGE".equals(item.getItemType())) {
+            fabricQueryId = item.getParentId();
+        }
+        fabricRepo.findByItemId(fabricQueryId).ifPresent(f -> {
             ItemDto.FabricDto fd = new ItemDto.FabricDto();
             fd.setStructure(f.getStructure());
             fd.setFabricName(f.getFabricName());
@@ -369,6 +593,7 @@ public class ItemService {
             fd.setWeightGsm(f.getWeightGsm());
             fd.setCuttableWidth(f.getCuttableWidth());
             fd.setColorName(f.getColorName());
+            fd.setHasSy(f.getHasSy());
             dto.setFabric(fd);
         });
 
@@ -401,6 +626,7 @@ public class ItemService {
             pd.setSampleStage(p.getSampleStage());
             pd.setColor(p.getColor());
             pd.setSize(p.getSize());
+            pd.setGender(p.getGender());
             pd.setPatternMarker(p.getPatternMarker());
             pd.setAllocation(p.getAllocation());
             pd.setMainComposition(p.getMainComposition());
@@ -422,5 +648,55 @@ public class ItemService {
 
     private String nullIfBlank(String s) {
         return (s == null || s.isBlank()) ? null : s;
+    }
+
+    private com.trax.eco.rdml.dto.ScanLogDto mapToScanLogDto(ItemScanLog l) {
+        return new com.trax.eco.rdml.dto.ScanLogDto(
+            l.getId(),
+            l.getItem() != null ? l.getItem().getId() : null,
+            l.getItem() != null ? l.getItem().getItemCode() : null,
+            l.getItem() != null ? l.getItem().getName() : null,
+            l.getItem() != null ? l.getItem().getItemType() : null,
+            l.getQtyChanged(),
+            l.getHolder(),
+            l.getNote(),
+            l.getScannedAt(),
+            l.getAction(),
+            l.getPhotoUrl()
+        );
+    }
+
+    private void addLikeOrCondition(StringBuilder jpql, Map<String, Object> params, String fieldAlias, String dbColumn, String value) {
+        if (value == null || value.trim().isEmpty()) return;
+        String cleanedValue = value.trim();
+        if (cleanedValue.startsWith("[") && cleanedValue.endsWith("]")) {
+            cleanedValue = cleanedValue.substring(1, cleanedValue.length() - 1);
+        }
+        String[] parts = cleanedValue.split(",");
+        if (parts.length == 1) {
+            jpql.append(" AND LOWER(i.").append(dbColumn).append(") LIKE LOWER(:").append(fieldAlias).append(")");
+            params.put(fieldAlias, "%" + parts[0].trim() + "%");
+        } else {
+            jpql.append(" AND (");
+            for (int i = 0; i < parts.length; i++) {
+                if (i > 0) jpql.append(" OR ");
+                String pAlias = fieldAlias + i;
+                jpql.append("LOWER(i.").append(dbColumn).append(") LIKE LOWER(:").append(pAlias).append(")");
+                params.put(pAlias, "%" + parts[i].trim() + "%");
+            }
+            jpql.append(")");
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public boolean checkDuplicateCode(String itemCode, String itemType, Long excludeId) {
+        if (itemCode == null || itemCode.trim().isEmpty()) {
+            return false;
+        }
+        if (excludeId != null) {
+            return itemRepo.existsByItemCodeAndItemTypeAndIdNotAndIsDeletedFalse(itemCode.trim(), itemType, excludeId);
+        } else {
+            return itemRepo.existsByItemCodeAndItemTypeAndIsDeletedFalse(itemCode.trim(), itemType);
+        }
     }
 }

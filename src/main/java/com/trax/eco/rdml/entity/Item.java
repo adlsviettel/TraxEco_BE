@@ -22,7 +22,7 @@ public class Item {
     private Long id;
 
     @ManyToOne(fetch = FetchType.EAGER)
-    @JoinColumn(name = "master_item_id", nullable = false)
+    @JoinColumn(name = "master_item_id", nullable = true)
     private MasterItem masterItem;
 
     @Column(name = "item_type", nullable = false, length = 50)
@@ -31,7 +31,7 @@ public class Item {
     @Column(name = "item_code", length = 100)
     private String itemCode;
 
-    @Column(nullable = false, length = 255)
+    @Column(length = 255)
     private String name;
 
     @Column(columnDefinition = "NVARCHAR(MAX)")
@@ -77,8 +77,33 @@ public class Item {
     @Column(name = "moq_surcharge")
     private BigDecimal moqSurcharge;
 
+    @Column(name = "lead_time", length = 100)
+    private String leadTime;
+
+    @Column(name = "surcharge_str", length = 255)
+    private String surchargeStr;
+
+    @Column(name = "leadtime_with_greige", length = 255)
+    private String leadtimeWithGreige;
+
+    @Column(name = "leadtime_without_greige", length = 255)
+    private String leadtimeWithoutGreige;
+
+    @Column(length = 255)
+    private String customer;
+
+    @Column(name = "price_history", columnDefinition = "NVARCHAR(MAX)")
+    private String priceHistory;
+
     // Inventory
     private BigDecimal quantity;
+
+    @Column(name = "quantity_unit", length = 50)
+    private String quantityUnit;
+
+    @Builder.Default
+    @Column(name = "borrowed_qty")
+    private BigDecimal borrowedQty = BigDecimal.ZERO;
 
     @Column(length = 255)
     private String location;

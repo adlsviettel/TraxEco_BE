@@ -14,5 +14,11 @@ public interface ItemRepository extends JpaRepository<Item, Long>, JpaSpecificat
 
     Optional<Item> findByQrCodeAndIsDeletedFalse(UUID qrCode);
     Optional<Item> findByIdAndIsDeletedFalse(Long id);
+    
+    Optional<Item> findByParentIdAndItemTypeAndIsDeletedFalse(Long parentId, String itemType);
+    boolean existsByParentIdAndItemTypeAndIsDeletedFalse(Long parentId, String itemType);
+    List<Item> findByParentIdAndIsDeletedFalse(Long parentId);
+    boolean existsByItemCodeAndItemTypeAndIsDeletedFalse(String itemCode, String itemType);
+    boolean existsByItemCodeAndItemTypeAndIdNotAndIsDeletedFalse(String itemCode, String itemType, Long id);
 }
 

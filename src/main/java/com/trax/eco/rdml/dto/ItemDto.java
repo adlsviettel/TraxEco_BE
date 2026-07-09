@@ -27,7 +27,14 @@ public class ItemDto {
     private String moqMcqUnit;
     private BigDecimal mcqSurcharge;
     private BigDecimal moqSurcharge;
+    private String leadTime;
+    private String surchargeStr;
+    private String leadtimeWithGreige;
+    private String leadtimeWithoutGreige;
+    private String customer;
+    private String priceHistory;
     private BigDecimal quantity;
+    private String quantityUnit;
     private String location;
     private String holder;
     private String remark;
@@ -49,11 +56,12 @@ public class ItemDto {
         private String structure;
         private String fabricName;
         private String composition;       // 3 options: Synthetic, Natural, Natural blend
-        private String compositionDetail; // Description: e.g. "30% POLYESTER 50% NYLON 20% SPANDEX"
+        private String compositionDetail;
         private String function;
         private BigDecimal weightGsm;
         private BigDecimal cuttableWidth;
         private String colorName;
+        private Boolean hasSy;
     }
 
     @Data
@@ -83,6 +91,7 @@ public class ItemDto {
         private String sampleStage;
         private String color;
         private String size;
+        private String gender;
         private String patternMarker;
         private String allocation;
         private String mainComposition;
