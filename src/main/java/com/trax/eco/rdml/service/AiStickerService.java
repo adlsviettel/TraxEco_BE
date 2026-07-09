@@ -269,10 +269,32 @@ public class AiStickerService {
             }
 
             HttpEntity<byte[]> entity = new HttpEntity<>(imageBytes, headers);
-            ResponseEntity<AiExtractResult> response = restTemplate.postForEntity(url, entity, AiExtractResult.class);
+            ResponseEntity<String> response = restTemplate.postForEntity(url, entity, String.class);
 
             if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
-                return response.getBody();
+                String responseBody = response.getBody();
+                
+                // Write debug file
+                try {
+                    java.io.File logDir = new java.io.File("logs");
+                    if (!logDir.exists()) {
+                        logDir.mkdirs();
+                    }
+                    java.nio.file.Files.write(
+                        java.nio.file.Paths.get("logs/modal_raw_response.txt"), 
+                        responseBody.getBytes(java.nio.charset.StandardCharsets.UTF_8)
+                    );
+                } catch (Exception ex) {
+                    log.error("Failed writing debug log", ex);
+                }
+                
+                log.info("Modal API raw response: {}", responseBody);
+                JsonNode jsonNode = objectMapper.readTree(responseBody);
+                if (jsonNode.has("error")) {
+                    throw new RuntimeException(jsonNode.get("error").asText());
+                }
+                
+                return objectMapper.readValue(responseBody, AiExtractResult.class);
             } else {
                 throw new RuntimeException("Modal server returned status: " + response.getStatusCode());
             }
