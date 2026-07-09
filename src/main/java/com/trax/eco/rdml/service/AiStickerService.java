@@ -35,10 +35,26 @@ public class AiStickerService {
     @Value("${ai.gemini.model:gemini-2.5-flash}")
     private String modelName;
 
+    @Value("${ai.sticker.extractor:gemini}")
+    private String extractor;
+
+    @Value("${ai.modal.api-url:}")
+    private String modalApiUrl;
+
     private final ObjectMapper objectMapper;
     private final RestTemplate restTemplate = new RestTemplate();
 
     public AiExtractResult extractSticker(MultipartFile file, String itemType) {
+        if ("modal".equalsIgnoreCase(extractor)) {
+            try {
+                byte[] processedImage = resizeImageIfNeeded(file);
+                return callModalVision(processedImage, itemType);
+            } catch (Exception e) {
+                log.error("Error during Modal AI extraction", e);
+                throw new RuntimeException("AI Extraction failed (Modal): " + e.getMessage(), e);
+            }
+        }
+
         log.info("extractSticker called. Configured API Key prefix: {}", 
             apiKey != null && apiKey.length() > 6 ? apiKey.substring(0, 6) : apiKey);
 
@@ -232,6 +248,37 @@ public class AiStickerService {
                     .description("70D Nylon x 40D Spandex plain woven")
                     .remark("Auto-extracted via local AI demo mode")
                     .build();
+        }
+    }
+
+    private AiExtractResult callModalVision(byte[] imageBytes, String itemType) {
+        log.info("Calling Modal serverless endpoint: {}", modalApiUrl);
+        if (modalApiUrl == null || modalApiUrl.trim().isEmpty()) {
+            throw new RuntimeException("Modal API URL (ai.modal.api-url) is not configured in application.properties");
+        }
+
+        try {
+            HttpHeaders headers = new HttpHeaders();
+            headers.setContentType(MediaType.APPLICATION_OCTET_STREAM);
+
+            String url = modalApiUrl;
+            if (!url.contains("?")) {
+                url += "?itemType=" + itemType;
+            } else {
+                url += "&itemType=" + itemType;
+            }
+
+            HttpEntity<byte[]> entity = new HttpEntity<>(imageBytes, headers);
+            ResponseEntity<AiExtractResult> response = restTemplate.postForEntity(url, entity, AiExtractResult.class);
+
+            if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
+                return response.getBody();
+            } else {
+                throw new RuntimeException("Modal server returned status: " + response.getStatusCode());
+            }
+        } catch (Exception e) {
+            log.error("Failed calling Modal API", e);
+            throw new RuntimeException("Modal API error: " + e.getMessage(), e);
         }
     }
 }
