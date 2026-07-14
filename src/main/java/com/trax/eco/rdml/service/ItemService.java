@@ -445,6 +445,22 @@ public class ItemService {
         if ("accessoryCategory".equals(field)) {
             return entityManager.createQuery("SELECT DISTINCT i.category FROM Item i WHERE i.itemType = 'ACCESSORY' AND i.category IS NOT NULL AND i.category != '' AND i.isDeleted = false", String.class).getResultList();
         }
+        if ("color".equals(field)) {
+            java.util.Set<String> colors = new java.util.LinkedHashSet<>();
+            colors.add("Black");
+            colors.add("White");
+            colors.add("Navy");
+            colors.add("Grey");
+            try {
+                List<String> fabricColors = entityManager.createQuery("SELECT DISTINCT f.colorName FROM ItemFabric f WHERE f.colorName IS NOT NULL AND f.colorName != ''", String.class).getResultList();
+                List<String> accColors = entityManager.createQuery("SELECT DISTINCT a.color FROM ItemAccessory a WHERE a.color IS NOT NULL AND a.color != ''", String.class).getResultList();
+                colors.addAll(fabricColors);
+                colors.addAll(accColors);
+            } catch (Exception e) {
+                // ignore
+            }
+            return new java.util.ArrayList<>(colors);
+        }
 
         if (!java.util.Arrays.asList("category", "supplierName", "origin", "location").contains(field)) {
             return java.util.Collections.emptyList();
