@@ -94,6 +94,8 @@ public class WebSecurityConfig {
                 auth.requestMatchers("/api/auth/**").permitAll()
                     .requestMatchers("/api/test/**").permitAll()
                     .requestMatchers("/api/customers/**").permitAll()
+                    .requestMatchers("/api/coo/import/**").permitAll()
+                    .requestMatchers("/api/coo/erp-materials").permitAll()
                     .requestMatchers("/api/files/**").permitAll()
                     .requestMatchers("/api/insw/**").permitAll()
                     .requestMatchers("/api/master-data/**").permitAll()
@@ -106,11 +108,21 @@ public class WebSecurityConfig {
                     // Public APIs (no auth needed)
                     .requestMatchers("/api/fabric-wh/check-result").permitAll()
                     .requestMatchers("/api/accessory-wh/check-result").permitAll()
+                    .requestMatchers("/api/tcc/config/test-email").permitAll()
+                    .requestMatchers("/api/telegram/**").permitAll()
                     // Swagger / OpenAPI docs
                     .requestMatchers("/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**").permitAll()
                     // Mở cổng Public cho Trình duyệt load ảnh bằng thẻ <img> (không có JWT token)
                     .requestMatchers("/api/f2s-delivery/auto/partition-image/**").permitAll()
                     .requestMatchers("/api/rd-items/images/**").permitAll()
+                    .requestMatchers("/api/rd-items/options").permitAll()
+                    .requestMatchers("/api/clinic/medicine-public").permitAll()
+                    // QC Inspection APIs & WebSockets
+                    .requestMatchers("/api/qc/**").permitAll()
+                    .requestMatchers("/ws-qc/**").permitAll()
+                    // QC Dashboard Public APIs
+                    .requestMatchers("/api/qcfb/daily-report").permitAll()
+                    .requestMatchers("/api/qcfb/report-defect").permitAll()
                     .anyRequest().authenticated()
             );
 

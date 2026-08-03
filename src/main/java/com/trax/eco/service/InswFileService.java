@@ -124,6 +124,8 @@ public class InswFileService {
                         item.put("amount", rs.getString("Amount"));
                         item.put("nilaiPabean", rs.getString("NilaiPabean"));
                         item.put("negara", rs.getString("Negara"));
+                        item.put("kategoriBarang", rs.getString("KategoriBarang"));
+                        item.put("kondisiBarang", rs.getString("KondisiBarang"));
                         items.add(item);
                     }
                 }
@@ -150,8 +152,8 @@ public class InswFileService {
     // ─── Upload file ────────────────────────────────────────────────────────────
     public Map<String, Object> uploadFile(String fileName, byte[] fileBytes, String username, String fileType) {
         try (Connection conn = dataSource.getConnection()) {
-            // Use storage path from application.properties
-            String storagePath = fileStoragePath;
+            // Try to get storage path from database first, fallback to application.properties
+            String storagePath = getAppConfig(conn, "FILE_STORAGE_PATH", fileStoragePath);
             String subfolderFormat = "yyyy" + File.separator + "MM";
 
             // Check duplicate filename
@@ -238,8 +240,8 @@ public class InswFileService {
                     }
                 }
                 // Insert items
-                String itemSql = "INSERT INTO dbo.INSW_DocumentItems (FileId, ItemNo, KodeHS, UraianBarang, KodeBarang, Jumlah, Satuan, Harga, Amount, NilaiPabean, Negara) " +
-                        "VALUES (?,?,?,?,?,?,?,?,?,?,?)";
+                String itemSql = "INSERT INTO dbo.INSW_DocumentItems (FileId, ItemNo, KodeHS, UraianBarang, KodeBarang, Jumlah, Satuan, Harga, Amount, NilaiPabean, Negara, KategoriBarang, KondisiBarang) " +
+                        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)";
                 try (PreparedStatement stmt = conn.prepareStatement(itemSql)) {
                     for (Map<String, Object> item : items) {
                         stmt.setInt(1, fileId);
@@ -253,6 +255,8 @@ public class InswFileService {
                         stmt.setString(9, toDecimalStr(item.get("amount")));
                         stmt.setString(10, toDecimalStr(item.get("nilaiPabean")));
                         stmt.setString(11, str(item.get("negara")));
+                        stmt.setString(12, str(item.get("kategoriBarang")));
+                        stmt.setString(13, str(item.get("kondisiBarang")));
                         stmt.addBatch();
                     }
                     stmt.executeBatch();

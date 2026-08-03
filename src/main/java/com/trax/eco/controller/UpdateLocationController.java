@@ -23,7 +23,7 @@ public class UpdateLocationController {
             @RequestParam(required = false) String factory,
             @RequestParam(required = false) String poNo) {
         try {
-            return ResponseEntity.ok(updateLocationService.getShelfHierarchy(factory != null ? factory : "F2", poNo));
+            return ResponseEntity.ok(updateLocationService.getShelfHierarchy(factory != null ? factory : "", poNo));
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(e.getMessage());
         }
@@ -34,7 +34,7 @@ public class UpdateLocationController {
             @RequestParam String location,
             @RequestParam(required = false) String factory) {
         try {
-            return ResponseEntity.ok(updateLocationService.getCartonsByLocation(location, factory != null ? factory : "F2"));
+            return ResponseEntity.ok(updateLocationService.getCartonsByLocation(location, factory != null ? factory : ""));
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(e.getMessage());
         }

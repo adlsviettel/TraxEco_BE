@@ -43,10 +43,39 @@ public class ItemService {
     private final MasterItemRepository masterItemRepo;
     private final jakarta.persistence.EntityManager entityManager;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.trax.eco.service.TelegramService telegramService;
+
     private static final Logger logger = LoggerFactory.getLogger(ItemService.class);
     
     @org.springframework.beans.factory.annotation.Value("${app.upload.dir:\\\\192.168.1.248\\qc f1\\RDMaterialLib\\item_images}")
     private String uploadDir;
+
+    private void sendTelegramAlert(String action, Item item, String detail) {
+        if (telegramService == null || item == null) return;
+        try {
+            String type = item.getItemType() != null ? item.getItemType() : "ITEM";
+            String code = item.getItemCode() != null ? item.getItemCode() : "N/A";
+            String name = item.getName() != null ? item.getName() : "";
+            String timeStr = java.time.LocalDateTime.now().toString().replace("T", " ");
+            if (timeStr.length() > 19) timeStr = timeStr.substring(0, 19);
+
+            String text = String.format(
+                "📦 <b>[TRAX-ECO R&D ALERT]</b>\n" +
+                "<b>Hành động:</b> %s (%s)\n" +
+                "<b>Mã vật tư:</b> <code>%s</code>\n" +
+                "<b>Tên:</b> %s\n" +
+                "%s" +
+                "⏰ <i>Thời gian: %s</i>",
+                action, type, code, name,
+                (detail != null && !detail.isEmpty() ? detail + "\n" : ""),
+                timeStr
+            );
+            telegramService.sendNotification(text);
+        } catch (Exception e) {
+            logger.warn("Telegram alert failed: {}", e.getMessage());
+        }
+    }
 
     public Map<String, Object> uploadImage(MultipartFile file) throws Exception {
         try {
@@ -85,7 +114,7 @@ public class ItemService {
     @Transactional(readOnly = true)
     public Page<ItemDto> search(String itemType, String keyword, String itemCode, String category,
                                 String supplierName, String color, String origin, String location,
-                                String holder, Long parentId, int page, int size) {
+                                String holder, Long parentId, String garmentCategory, String sportCategory, String styleNo, String sampleStage, int page, int size) {
         String it  = nullIfBlank(itemType);
         String kw  = nullIfBlank(keyword);
         String ic  = nullIfBlank(itemCode);
@@ -94,10 +123,15 @@ public class ItemService {
         String col = nullIfBlank(color);
         String ori = nullIfBlank(origin);
         String loc = nullIfBlank(location);
+        
         String hld = nullIfBlank(holder);
+        String gc = nullIfBlank(garmentCategory);
+        String sc = nullIfBlank(sportCategory);
+        String sn = nullIfBlank(styleNo);
+        String ss = nullIfBlank(sampleStage);
 
         StringBuilder jpql = new StringBuilder("SELECT i FROM Item i");
-        if (col != null) {
+        if (col != null || kw != null || gc != null || sc != null || sn != null || ss != null) {
             jpql.append(" LEFT JOIN i.fabric f LEFT JOIN i.accessory a LEFT JOIN i.product p");
         }
         jpql.append(" WHERE i.isDeleted = false");
@@ -112,7 +146,26 @@ public class ItemService {
             params.put("parentId", parentId);
         }
         if (kw != null) {
-            jpql.append(" AND (LOWER(i.name) LIKE LOWER(:kw) OR LOWER(i.itemCode) LIKE LOWER(:kw))");
+            jpql.append(" AND (LOWER(i.name) LIKE LOWER(:kw) " +
+                        "OR LOWER(i.itemCode) LIKE LOWER(:kw) " +
+                        "OR LOWER(i.category) LIKE LOWER(:kw) " +
+                        "OR LOWER(i.description) LIKE LOWER(:kw) " +
+                        "OR LOWER(a.specification) LIKE LOWER(:kw) " +
+                        "OR LOWER(a.composition) LIKE LOWER(:kw) " +
+                        "OR LOWER(a.description) LIKE LOWER(:kw) " +
+                        "OR LOWER(a.size) LIKE LOWER(:kw) " +
+                        "OR LOWER(a.color) LIKE LOWER(:kw) " +
+                        "OR LOWER(f.structure) LIKE LOWER(:kw) " +
+                        "OR LOWER(f.fabricName) LIKE LOWER(:kw) " +
+                        "OR LOWER(f.composition) LIKE LOWER(:kw) " +
+                        "OR LOWER(f.function) LIKE LOWER(:kw) " +
+                        "OR LOWER(f.colorName) LIKE LOWER(:kw) " +
+                        "OR LOWER(p.color) LIKE LOWER(:kw) " +
+                        "OR LOWER(p.projectName) LIKE LOWER(:kw) " +
+                        "OR LOWER(p.garmentCategory) LIKE LOWER(:kw) " +
+                        "OR LOWER(p.sportCategory) LIKE LOWER(:kw) " +
+                        "OR LOWER(p.styleName) LIKE LOWER(:kw) " +
+                        "OR LOWER(p.styleNo) LIKE LOWER(:kw))");
             params.put("kw", "%" + kw.trim() + "%");
         }
 
@@ -126,6 +179,23 @@ public class ItemService {
             }
         }
         addLikeOrCondition(jpql, params, "sup", "supplierName", sup);
+
+        if (gc != null) {
+            jpql.append(" AND p.garmentCategory IN :gcList");
+            params.put("gcList", java.util.Arrays.asList(gc.split(",")));
+        }
+        if (sc != null) {
+            jpql.append(" AND p.sportCategory IN :scList");
+            params.put("scList", java.util.Arrays.asList(sc.split(",")));
+        }
+        if (sn != null) {
+            jpql.append(" AND p.styleNo IN :snList");
+            params.put("snList", java.util.Arrays.asList(sn.split(",")));
+        }
+        if (ss != null) {
+            jpql.append(" AND p.sampleStage IN :ssList");
+            params.put("ssList", java.util.Arrays.asList(ss.split(",")));
+        }
 
         if (col != null) {
             String cleanedValue = col.trim();
@@ -248,6 +318,7 @@ public class ItemService {
                 .build();
         item = itemRepo.save(item);
         saveExtensions(item, dto);
+        sendTelegramAlert("Tạo mới vật tư", item, "<b>Nhà cung cấp:</b> " + (item.getSupplierName() != null ? item.getSupplierName() : "N/A"));
         return toDto(item);
     }
 
@@ -279,6 +350,7 @@ public class ItemService {
         
         itemRepo.save(item);
         saveExtensions(item, dto);
+        sendTelegramAlert("Cập nhật vật tư", item, null);
         return toDto(item);
     }
 
@@ -289,6 +361,7 @@ public class ItemService {
                 .orElseThrow(() -> new RuntimeException("Item not found: " + id));
         item.setIsDeleted(true);
         itemRepo.save(item);
+        sendTelegramAlert("Xóa vật tư", item, null);
     }
 
     // ── Scan Out ──────────────────────────────────────────
@@ -319,6 +392,7 @@ public class ItemService {
                 .photoUrl(req.getPhotoUrl())
                 .build();
         scanLogRepo.save(log);
+        sendTelegramAlert("Quét Mượn (Scan Out)", item, "<b>Người mượn:</b> " + (req.getHolder() != null ? req.getHolder() : "N/A") + "\n<b>Số lượng mượn:</b> " + change);
     }
 
     // ── Scan In ───────────────────────────────────────────
@@ -349,6 +423,7 @@ public class ItemService {
                 .photoUrl(req.getPhotoUrl())
                 .build();
         scanLogRepo.save(log);
+        sendTelegramAlert("Quét Trả (Scan In)", item, "<b>Người trả:</b> " + (req.getHolder() != null ? req.getHolder() : "N/A") + "\n<b>Số lượng trả:</b> " + change);
     }
 
     @Transactional(readOnly = true)
@@ -454,8 +529,10 @@ public class ItemService {
             try {
                 List<String> fabricColors = entityManager.createQuery("SELECT DISTINCT f.colorName FROM ItemFabric f WHERE f.colorName IS NOT NULL AND f.colorName != ''", String.class).getResultList();
                 List<String> accColors = entityManager.createQuery("SELECT DISTINCT a.color FROM ItemAccessory a WHERE a.color IS NOT NULL AND a.color != ''", String.class).getResultList();
+                List<String> prodColors = entityManager.createQuery("SELECT DISTINCT p.color FROM ItemProduct p WHERE p.color IS NOT NULL AND p.color != ''", String.class).getResultList();
                 colors.addAll(fabricColors);
                 colors.addAll(accColors);
+                colors.addAll(prodColors);
             } catch (Exception e) {
                 // ignore
             }
@@ -506,6 +583,7 @@ public class ItemService {
             f.setComposition(dto.getFabric().getComposition());
             f.setCompositionDetail(dto.getFabric().getCompositionDetail());
             f.setFunction(dto.getFabric().getFunction());
+            f.setTechnology(dto.getFabric().getTechnology());
             f.setWeightGsm(dto.getFabric().getWeightGsm());
             f.setCuttableWidth(dto.getFabric().getCuttableWidth());
             f.setColorName(dto.getFabric().getColorName());
@@ -544,6 +622,7 @@ public class ItemService {
             p.setMainComposition(dto.getProduct().getMainComposition());
             p.setLiningComposition(dto.getProduct().getLiningComposition());
             p.setFobPrice(dto.getProduct().getFobPrice());
+            p.setGarmentTest(dto.getProduct().getGarmentTest());
             productRepo.save(p);
         }
         if (dto.getCatalog() != null) {
@@ -606,6 +685,7 @@ public class ItemService {
             fd.setComposition(f.getComposition());
             fd.setCompositionDetail(f.getCompositionDetail());
             fd.setFunction(f.getFunction());
+            fd.setTechnology(f.getTechnology());
             fd.setWeightGsm(f.getWeightGsm());
             fd.setCuttableWidth(f.getCuttableWidth());
             fd.setColorName(f.getColorName());
@@ -648,6 +728,7 @@ public class ItemService {
             pd.setMainComposition(p.getMainComposition());
             pd.setLiningComposition(p.getLiningComposition());
             pd.setFobPrice(p.getFobPrice());
+            pd.setGarmentTest(p.getGarmentTest());
             dto.setProduct(pd);
         });
 

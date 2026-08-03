@@ -296,7 +296,7 @@ public class FabricInventoryController {
     }
 
     @DeleteMapping("/packing-list/{recNo}")
-    public ResponseEntity<?> deletePackingListRecord(@PathVariable int recNo) {
+    public ResponseEntity<?> deletePackingListRecord(@PathVariable("recNo") int recNo) {
         try {
             Authentication auth = SecurityContextHolder.getContext().getAuthentication();
             String username = ((UserDetailsImpl) auth.getPrincipal()).getUsername();
@@ -318,6 +318,30 @@ public class FabricInventoryController {
             if (recNos.isEmpty()) return ResponseEntity.badRequest().body(Map.of("error", "Không có dòng nào được chọn"));
             fabricInventoryService.deletePackingListRecords(recNos, username);
             return ResponseEntity.ok(Map.of("message", "Đã xóa thành công " + recNos.size() + " dòng!"));
+        } catch (Exception e) {
+            return ResponseEntity.status(500).body(Map.of("error", e.getMessage()));
+        }
+    }
+
+    @PostMapping("/issue-report/delete-bulk")
+    public ResponseEntity<?> deleteIssueReportBulk(@RequestBody Map<String, Object> payload) {
+        try {
+            Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+            UserDetailsImpl user = (UserDetailsImpl) auth.getPrincipal();
+            String username = user.getUsername();
+            String factory = user.getFactory() != null ? user.getFactory() : "A1A";
+            
+            @SuppressWarnings("unchecked")
+            List<Integer> recNos = ((List<Number>) payload.get("recNos")).stream()
+                .map(Number::intValue).collect(java.util.stream.Collectors.toList());
+            if (recNos.isEmpty()) return ResponseEntity.badRequest().body(Map.of("error", "No rows selected"));
+            
+            int successCount = 0;
+            for (int recNo : recNos) {
+                boolean ok = fabricInventoryService.updateIssueQty(recNo, 0.0, username, factory);
+                if (ok) successCount++;
+            }
+            return ResponseEntity.ok(Map.of("success", true, "message", "Deleted " + successCount + " issue records"));
         } catch (Exception e) {
             return ResponseEntity.status(500).body(Map.of("error", e.getMessage()));
         }
@@ -358,7 +382,7 @@ public class FabricInventoryController {
     }
 
     @PutMapping("/packing-list/{recNo}")
-    public ResponseEntity<?> updatePackingListField(@PathVariable int recNo, @RequestBody Map<String, Object> payload) {
+    public ResponseEntity<?> updatePackingListField(@PathVariable("recNo") int recNo, @RequestBody Map<String, Object> payload) {
         try {
             Authentication auth = SecurityContextHolder.getContext().getAuthentication();
             UserDetailsImpl userDetails = (UserDetailsImpl) auth.getPrincipal();

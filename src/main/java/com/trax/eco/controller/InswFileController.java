@@ -24,7 +24,7 @@ public class InswFileController {
     }
 
     @GetMapping("/{id}")
-    public ResponseEntity<?> getFileDetail(@PathVariable int id) {
+    public ResponseEntity<?> getFileDetail(@PathVariable("id") int id) {
         Map<String, Object> detail = fileService.getFileDetail(id);
         if (detail == null) {
             return ResponseEntity.ok(Map.of("success", false, "message", "File not found"));
@@ -53,7 +53,7 @@ public class InswFileController {
     @SuppressWarnings("unchecked")
     @PostMapping("/{id}/parsed-data")
     public ResponseEntity<?> saveParsedData(
-            @PathVariable int id,
+            @PathVariable("id") int id,
             @RequestParam("username") String username,
             @RequestBody Map<String, Object> body) {
         Map<String, Object> header = (Map<String, Object>) body.get("header");
@@ -63,7 +63,7 @@ public class InswFileController {
     }
 
     @DeleteMapping("/{id}")
-    public ResponseEntity<?> deleteFile(@PathVariable int id, @RequestParam("username") String username) {
+    public ResponseEntity<?> deleteFile(@PathVariable("id") int id, @RequestParam("username") String username) {
         boolean ok = fileService.deleteFile(id, username);
         return ResponseEntity.ok(Map.of("success", ok, "data", ok ? "Deleted" : "Failed"));
     }

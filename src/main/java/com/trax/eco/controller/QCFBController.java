@@ -6,6 +6,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.*;
+import com.trax.eco.payload.request.BulkPassFailRequest;
 
 @RestController
 @RequestMapping("/api/qcfb")
@@ -27,6 +28,7 @@ public class QCFBController {
      */
     @GetMapping("/daily-report")
     public ResponseEntity<?> getDailyReport(
+            @RequestParam(required = false) String factory,
             @RequestParam(required = false) String fromDate,
             @RequestParam(required = false) String toDate,
             @RequestParam(required = false) String invoiceNo,
@@ -37,28 +39,39 @@ public class QCFBController {
             @RequestParam(required = false) String rollNo
     ) {
         UserDetailsImpl user = getCurrentUser();
-        String factory = null;
+        String targetFactory = factory;
         boolean isAdmin = false;
 
-        if (user != null) {
-            factory = user.getFactory();
+        if (targetFactory != null && !targetFactory.isEmpty()) {
+            // Provided via Public Dashboard UI
+            isAdmin = true; // Bypass user role checks for public dashboard requests if they specify a factory
+        } else if (user != null) {
+            targetFactory = user.getFactory();
             // Chỉ SuperAdmin (RoleLevel = 1) mới được bypass màng lọc Factory
             // Các Role khác (Kể cả Admin RoleLevel 2) nếu có Factory thì vẫn phải filter
             isAdmin = user.getRoleLevel() != null && user.getRoleLevel() == 1;
         }
 
         return ResponseEntity.ok(qcfbService.getDailyReport(
-            factory, isAdmin,
+            targetFactory, isAdmin,
             fromDate, toDate, invoiceNo, poNo, itemNo, color, batch, rollNo
         ));
     }
 
+    @Autowired
+    private com.trax.eco.service.QCFBInspectionService qcfbInspectionService;
+
     /**
-     * GET /api/qcfb/defects?qrCode=...
+     * GET /api/qcfb/defects
+     * If qrCode is provided, returns defects for that roll.
+     * Otherwise, returns the master list of defects.
      */
     @GetMapping("/defects")
-    public ResponseEntity<?> getDefects(@RequestParam String qrCode) {
-        return ResponseEntity.ok(qcfbService.getDefectList(qrCode));
+    public ResponseEntity<?> getDefects(@RequestParam(required = false) String qrCode) {
+        if (qrCode != null && !qrCode.trim().isEmpty()) {
+            return ResponseEntity.ok(qcfbService.getDefectList(qrCode));
+        }
+        return ResponseEntity.ok(qcfbInspectionService.getDefectMasters());
     }
 
     /**
@@ -120,6 +133,7 @@ public class QCFBController {
      */
     @GetMapping("/report-defect")
     public ResponseEntity<?> getReportDefect(
+            @RequestParam(required = false) String factory,
             @RequestParam(required = false) String fromDate,
             @RequestParam(required = false) String toDate,
             @RequestParam(required = false) String invoiceNo,
@@ -127,16 +141,31 @@ public class QCFBController {
             @RequestParam(required = false) String itemNo
     ) {
         UserDetailsImpl user = getCurrentUser();
-        String factory = null;
+        String targetFactory = factory;
         boolean isSuperAdmin = false;
 
-        if (user != null) {
-            factory = user.getFactory();
+        if (targetFactory != null && !targetFactory.isEmpty()) {
+            isSuperAdmin = true;
+        } else if (user != null) {
+            targetFactory = user.getFactory();
             isSuperAdmin = user.getRoleLevel() != null && user.getRoleLevel() == 1;
         }
 
         return ResponseEntity.ok(qcfbService.getReportDefect(
-            factory, isSuperAdmin, fromDate, toDate, invoiceNo, poNo, itemNo
+            targetFactory, isSuperAdmin, fromDate, toDate, invoiceNo, poNo, itemNo
         ));
+    }
+
+    /**
+     * POST /api/qcfb/pass-fail
+     */
+    @PostMapping("/pass-fail")
+    public ResponseEntity<?> bulkPassFail(@RequestBody BulkPassFailRequest request) {
+        UserDetailsImpl user = getCurrentUser();
+        String factory = user != null ? user.getFactory() : "Fac";
+        String username = user != null ? user.getUsername() : "User";
+
+        qcfbService.bulkPassFail(request, username, factory);
+        return ResponseEntity.ok("Success");
     }
 }

@@ -8,6 +8,10 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
+import org.springframework.http.HttpStatus;
+import com.trax.eco.payload.response.ApiResponse;
+import com.trax.eco.security.annotation.CurrentUser;
 
 import java.sql.SQLException;
 import java.util.List;
@@ -29,35 +33,33 @@ public class AppController {
      * Get all apps (Supervisor and above)
      */
     @GetMapping
-    public ResponseEntity<?> getAllApps() {
-        UserDetailsImpl user = getCurrentUser();
-        if (user.getRoleLevel() == null || user.getRoleLevel() > 2) {
-            return ResponseEntity.status(403).body(Map.of("error", "Access denied"));
+    public ResponseEntity<ApiResponse<Object>> getAllApps(@CurrentUser UserDetailsImpl user) {
+        if (!permissionService.hasAdminAccess(user.getUsername(), user.getRoleLevel())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied. Admin access only.");
         }
-        return ResponseEntity.ok(appPermissionService.getAllApps());
+        return ResponseEntity.ok(ApiResponse.success(appPermissionService.getAllApps()));
     }
 
     /**
      * Create or update an app (SuperAdmin only)
      */
     @PostMapping
-    public ResponseEntity<?> upsertApp(@RequestBody Map<String, Object> body) {
-        UserDetailsImpl user = getCurrentUser();
+    public ResponseEntity<ApiResponse<Object>> upsertApp(@RequestBody Map<String, Object> body, @CurrentUser UserDetailsImpl user) {
         if (!permissionService.isSuperAdmin(user.getRoleLevel())) {
-            return ResponseEntity.status(403).body(Map.of("error", "Access denied. SuperAdmin only."));
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied. SuperAdmin only.");
         }
         String appCode = (String) body.get("appCode");
         String appName = (String) body.get("appName");
         Boolean isActive = body.get("isActive") != null ? (Boolean) body.get("isActive") : true;
 
         if (appCode == null || appCode.isBlank() || appName == null || appName.isBlank()) {
-            return ResponseEntity.badRequest().body(Map.of("error", "appCode and appName are required"));
+            throw new IllegalArgumentException("appCode and appName are required");
         }
         try {
             appPermissionService.upsertApp(appCode.trim(), appName.trim(), isActive, user.getUsername());
-            return ResponseEntity.ok(Map.of("message", "App saved"));
+            return ResponseEntity.ok(ApiResponse.success(Map.of("message", "App saved")));
         } catch (SQLException e) {
-            return ResponseEntity.status(500).body(Map.of("error", "Failed: " + e.getMessage()));
+            throw new RuntimeException("Failed: " + e.getMessage());
         }
     }
 
@@ -65,16 +67,15 @@ public class AppController {
      * Delete an app (SuperAdmin only)
      */
     @DeleteMapping("/{appCode}")
-    public ResponseEntity<?> deleteApp(@PathVariable String appCode) {
-        UserDetailsImpl user = getCurrentUser();
+    public ResponseEntity<ApiResponse<Object>> deleteApp(@PathVariable("appCode") String appCode, @CurrentUser UserDetailsImpl user) {
         if (!permissionService.isSuperAdmin(user.getRoleLevel())) {
-            return ResponseEntity.status(403).body(Map.of("error", "Access denied. SuperAdmin only."));
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied. SuperAdmin only.");
         }
         try {
             appPermissionService.deleteApp(appCode);
-            return ResponseEntity.ok(Map.of("message", "App deleted"));
+            return ResponseEntity.ok(ApiResponse.success(Map.of("message", "App deleted")));
         } catch (SQLException e) {
-            return ResponseEntity.status(500).body(Map.of("error", "Failed: " + e.getMessage()));
+            throw new RuntimeException("Failed: " + e.getMessage());
         }
     }
 
@@ -82,53 +83,46 @@ public class AppController {
      * Get current user's own assigned app codes (any authenticated user)
      */
     @GetMapping("/my-apps")
-    public ResponseEntity<?> getMyApps() {
-        UserDetailsImpl user = getCurrentUser();
+    public ResponseEntity<ApiResponse<Object>> getMyApps(@CurrentUser UserDetailsImpl user) {
         // SuperAdmin sees all active apps
         if (permissionService.isSuperAdmin(user.getRoleLevel())) {
-            return ResponseEntity.ok(appPermissionService.getAllApps().stream()
+            return ResponseEntity.ok(ApiResponse.success(appPermissionService.getAllApps().stream()
                     .filter(a -> Boolean.TRUE.equals(a.get("isActive")))
                     .map(a -> a.get("appCode"))
-                    .toList());
+                    .toList()));
         }
-        return ResponseEntity.ok(appPermissionService.getUserAppCodes(user.getUsername()));
+        return ResponseEntity.ok(ApiResponse.success(appPermissionService.getUserAppCodes(user.getUsername())));
     }
 
     /**
      * Get user's assigned app codes (SuperAdmin only)
      */
     @GetMapping("/user/{employeeCode}")
-    public ResponseEntity<?> getUserApps(@PathVariable String employeeCode) {
-        UserDetailsImpl user = getCurrentUser();
-        if (user.getRoleLevel() == null || user.getRoleLevel() > 2) {
-            return ResponseEntity.status(403).body(Map.of("error", "Access denied. Admin only."));
+    public ResponseEntity<ApiResponse<Object>> getUserApps(@PathVariable("employeeCode") String employeeCode, @CurrentUser UserDetailsImpl user) {
+        if (!permissionService.hasAdminAccess(user.getUsername(), user.getRoleLevel())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied. Admin access only.");
         }
-        return ResponseEntity.ok(appPermissionService.getUserAppCodes(employeeCode));
+        return ResponseEntity.ok(ApiResponse.success(appPermissionService.getUserAppCodes(employeeCode)));
     }
 
     /**
      * Set user's app access (batch) - SuperAdmin only
      */
     @PostMapping("/user/{employeeCode}")
-    public ResponseEntity<?> setUserApps(@PathVariable String employeeCode, @RequestBody Map<String, Object> body) {
-        UserDetailsImpl user = getCurrentUser();
-        if (user.getRoleLevel() == null || user.getRoleLevel() > 2) {
-            return ResponseEntity.status(403).body(Map.of("error", "Access denied. Admin only."));
+    public ResponseEntity<ApiResponse<Object>> setUserApps(@PathVariable("employeeCode") String employeeCode, @RequestBody Map<String, Object> body, @CurrentUser UserDetailsImpl user) {
+        if (!permissionService.hasAdminAccess(user.getUsername(), user.getRoleLevel())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied. Admin access only.");
         }
         @SuppressWarnings("unchecked")
         List<String> appCodes = (List<String>) body.get("appCodes");
         try {
             appPermissionService.setUserApps(employeeCode, appCodes, user.getUsername());
-            return ResponseEntity.ok(Map.of("message", "App access updated"));
+            return ResponseEntity.ok(ApiResponse.success(Map.of("message", "App access updated")));
         } catch (SQLException e) {
-            return ResponseEntity.status(500).body(Map.of("error", "Failed: " + e.getMessage()));
+            throw new RuntimeException("Failed: " + e.getMessage());
         }
     }
 
 
 
-    private UserDetailsImpl getCurrentUser() {
-        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        return (UserDetailsImpl) auth.getPrincipal();
-    }
 }

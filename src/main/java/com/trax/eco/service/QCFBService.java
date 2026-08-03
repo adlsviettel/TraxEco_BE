@@ -3,6 +3,8 @@ package com.trax.eco.service;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.trax.eco.payload.request.BulkPassFailRequest;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -308,24 +310,21 @@ public class QCFBService {
         StringBuilder sql = new StringBuilder();
         List<Object> params = new ArrayList<>();
 
-        // Build dynamic filter conditions once and reuse
+        // Text filters to push down for performance
         StringBuilder filters = new StringBuilder();
-        if (invoiceNo != null && !invoiceNo.isEmpty()) {
-            filters.append(" AND b.InvoiceNo LIKE ? ");
-        }
-        if (poNo != null && !poNo.isEmpty()) {
-            filters.append(" AND b.OrderNumber LIKE ? ");
-        }
-        if (itemNo != null && !itemNo.isEmpty()) {
-            filters.append(" AND b.RollItem LIKE ? ");
-        }
+        if (invoiceNo != null && !invoiceNo.isEmpty()) filters.append(" AND b.InvoiceNo LIKE ? ");
+        if (poNo != null && !poNo.isEmpty()) filters.append(" AND b.OrderNumber LIKE ? ");
+        if (itemNo != null && !itemNo.isEmpty()) filters.append(" AND b.RollItem LIKE ? ");
 
-        // Action to inject params block for CTEs
         Runnable addFilterParams = () -> {
             if (invoiceNo != null && !invoiceNo.isEmpty()) params.add("%" + invoiceNo + "%");
             if (poNo != null && !poNo.isEmpty()) params.add("%" + poNo + "%");
             if (itemNo != null && !itemNo.isEmpty()) params.add("%" + itemNo + "%");
         };
+
+        boolean hasDetailFilter = (invoiceNo != null && !invoiceNo.trim().isEmpty()) ||
+                                  (poNo != null && !poNo.trim().isEmpty()) ||
+                                  (itemNo != null && !itemNo.trim().isEmpty());
 
         // CTE 1: QtyReceived
         sql.append("WITH QtyReceived AS ( ");
@@ -333,9 +332,7 @@ public class QCFBService {
         sql.append("    SUM(CAST(b.ShipLength AS FLOAT)) AS QtyReceive ");
         sql.append("  FROM dbo.InlineFBWHPkList b WITH(NOLOCK) ");
         sql.append("  INNER JOIN dbo.InlineFBRollDataDtl a WITH(NOLOCK) ON a.RollNameID = b.QrCode ");
-        sql.append("  WHERE a.RecoredDate >= CAST(? AS DATE) AND a.RecoredDate < DATEADD(DAY, 1, CAST(? AS DATE)) ");
-        params.add(fromDate != null && !fromDate.isEmpty() ? fromDate : "1900-01-01");
-        params.add(toDate != null && !toDate.isEmpty() ? toDate : "2079-12-31");
+        sql.append("  WHERE 1=1 ");
         sql.append(filters.toString());
         addFilterParams.run();
         sql.append("  GROUP BY b.InvoiceNo, b.SupCode, b.OrderNumber, b.RollItem, b.Color, b.Width ");
@@ -385,6 +382,14 @@ public class QCFBService {
         sql.append("LEFT JOIN PassStatus ps ");
         sql.append("  ON qr.InvoiceNo = ps.InvoiceNo AND qr.SupCode = ps.SupCode AND qr.OrderNumber = ps.OrderNumber ");
         sql.append("  AND qr.RollItem = ps.RollItem AND qr.Color = ps.Color ");
+
+        // Exact behavior of the C# WinForms App filtering
+        if (!hasDetailFilter) {
+            sql.append("WHERE CAST(ps.Date AS DATE) >= CAST(? AS DATE) AND CAST(ps.Date AS DATE) <= CAST(? AS DATE) ");
+            params.add(fromDate != null && !fromDate.isEmpty() ? fromDate : "1900-01-01");
+            params.add(toDate != null && !toDate.isEmpty() ? toDate : "2079-12-31");
+        }
+
         sql.append("ORDER BY ps.Date DESC, qr.InvoiceNo DESC");
 
         return jdbcTemplate.queryForList(sql.toString(), params.toArray());
@@ -420,7 +425,7 @@ public class QCFBService {
         sql.append("SupCode, InvoiceNo, OrderNumber, RollItem, Color, ShipLength, QrCode, BatchNo, Width \n");
         sql.append("INTO #tt \n");
         sql.append("FROM InlineFBWHPkList WITH(NOLOCK) \n");
-        sql.append("WHERE 1=1 \n");
+        sql.append("WHERE CAST(SysCreateDate AS DATE) >= CAST(DATEADD(MONTH, -12, GETDATE()) AS DATE) \n");
 
         if (!isAdmin && factory != null) {
             sql.append("  AND Factory = ? \n");
@@ -439,9 +444,9 @@ public class QCFBService {
             params.add("%" + itemNo + "%");
         }
 
-        sql.append("  AND SysCreateDate >= ? AND SysCreateDate < ? \n");
-        params.add(fromDate != null && !fromDate.isEmpty() ? fromDate.replace("-", "") : "20200101");
-        params.add(toDate != null && !toDate.isEmpty() ? toDate.replace("-", "") + " 23:59:59" : "20991231");
+        boolean hasDetailFilter = (invoiceNo != null && !invoiceNo.trim().isEmpty()) ||
+                                  (poNo != null && !poNo.trim().isEmpty()) ||
+                                  (itemNo != null && !itemNo.trim().isEmpty());
 
         // #t1
         sql.append("SELECT InvDate, SupCode, InvoiceNo, OrderNumber, RollItem, Color, \n");
@@ -531,10 +536,10 @@ public class QCFBService {
         // #t9
         sql.append("SELECT a.*, b.ItemMoisture AS StandardMS, b.PointAgv \n");
         sql.append("INTO #t9 \n");
-        sql.append("FROM #t8 a LEFT JOIN InlineFBStandardMoisture b WITH(NOLOCK) ON a.RollItem = b.ItemCode \n");
+        sql.append("FROM #t8 a LEFT JOIN InlineFBStandardMoisture b WITH(NOLOCK) ON CHARINDEX(b.ItemCode, a.RollItem) > 0 \n");
 
         // #t10
-        sql.append("SELECT DISTINCT b.OrderNumber, b.RollItem, b.Color, \n");
+        sql.append("SELECT DISTINCT b.SupCode, b.InvoiceNo, b.OrderNumber, b.RollItem, b.Color, b.BatchNo, \n");
         sql.append("  CASE WHEN COALESCE(a.Actual_Measured_Moisture,'0') <> '0' THEN a.Actual_Measured_Moisture ELSE COALESCE(a.Actual_Measured_Moisture,'0') END AS Ms \n");
         sql.append("INTO #t10 \n");
         sql.append("FROM InlineFBRollInspt a WITH(NOLOCK) INNER JOIN InlineFBWHPkList b WITH(NOLOCK) ON a.RollNameID = b.QrCode \n");
@@ -549,7 +554,7 @@ public class QCFBService {
         sql.append("INTO #t11 \n");
         sql.append("FROM ( \n");
         sql.append("  SELECT a.InvDate, a.DateCheck, a.Job, a.Syle, a.OrdQty, a.AllocateQty, a.SupCode, a.InvoiceNo, a.OrderNumber, a.RollItem, a.Color, a.YdsRcv, a.RollRcv, a.YdsCheck, a.RollCheck, a.BatchNo, a.Width, a.WidthAc, a.Handfeel, a.ColorApp, a.GSM, a.Point, a.Yds20PO, a.DF1, a.DF2, a.DF3, a.DF4, a.DF5, a.DF6, a.DF7, a.DF8, a.DF9, a.DF10, a.DF11, a.DF12, a.DF13, a.DF15, a.DF21, a.DF23, a.StandardMS, \n");
-        sql.append("  (SELECT TOP 1 Ms FROM #t10 WHERE OrderNumber = a.OrderNumber AND RollItem = a.RollItem AND Color = a.Color) AS AcMs, \n");
+        sql.append("  (SELECT TOP 1 Ms FROM #t10 WHERE SupCode = a.SupCode AND InvoiceNo = a.InvoiceNo AND OrderNumber = a.OrderNumber AND RollItem = a.RollItem AND Color = a.Color AND BatchNo = a.BatchNo) AS AcMs, \n");
         sql.append("  a.PointAgv, 0 AS FBTime \n");
         sql.append("  FROM #t9 a \n");
         sql.append(") a \n");
@@ -562,8 +567,69 @@ public class QCFBService {
         sql.append("  FROM #t11 a LEFT JOIN SecurityReport.dbo.puoitem b WITH(NOLOCK) ON a.OrderNumber = b.PuOrderNo COLLATE SQL_Latin1_General_CP1_CI_AS AND b.MatrCode COLLATE SQL_Latin1_General_CP1_CI_AS LIKE a.RollItem+'%' \n");
         sql.append(") a \n");
         sql.append("LEFT JOIN acc_puomstr b WITH(NOLOCK) ON a.OrderNumber = b.PuOrderNo \n");
+
+        if (!hasDetailFilter) {
+            sql.append("WHERE CAST(a.DateCheck AS DATE) >= CAST(? AS DATE) AND CAST(a.DateCheck AS DATE) <= CAST(? AS DATE) \n");
+            params.add(fromDate != null && !fromDate.isEmpty() ? fromDate : "1900-01-01");
+            params.add(toDate != null && !toDate.isEmpty() ? toDate : "2079-12-31");
+        }
+
         sql.append("ORDER BY a.DateCheck DESC, a.InvoiceNo DESC \n");
 
         return jdbcTemplate.queryForList(sql.toString(), params.toArray());
+    }
+
+    private String escapeSql(String s) {
+        if (s == null) return "";
+        return s.replace("'", "''");
+    }
+
+    /**
+     * Bulk Pass/Fail using dynamic batched INSERTS to support all SQL versions and bypass 2100 parameter limit
+     */
+    public void bulkPassFail(BulkPassFailRequest request, String username, String factory) {
+        try {
+            if (request.getItems() == null || request.getItems().isEmpty()) return;
+
+            // Generate a unique temp table name per transaction just to be safe
+            String tempTable = "#TempPassFail_" + System.currentTimeMillis();
+            
+            StringBuilder sql = new StringBuilder();
+            sql.append("CREATE TABLE ").append(tempTable).append(" (QrCode NVARCHAR(250) COLLATE DATABASE_DEFAULT, BatchNo NVARCHAR(250) COLLATE DATABASE_DEFAULT, RollItem NVARCHAR(250) COLLATE DATABASE_DEFAULT, RollNo NVARCHAR(250) COLLATE DATABASE_DEFAULT, ShipLength NVARCHAR(250) COLLATE DATABASE_DEFAULT); \n");
+            
+            // Chunk items into blocks of 900 for SQL Server INSERT VALUES limits
+            int maxValues = 900;
+            List<com.trax.eco.payload.request.RollItemDto> items = request.getItems();
+            for (int i = 0; i < items.size(); i += maxValues) {
+                int end = Math.min(i + maxValues, items.size());
+                List<com.trax.eco.payload.request.RollItemDto> chunk = items.subList(i, end);
+                
+                sql.append("INSERT INTO ").append(tempTable).append(" (QrCode, BatchNo, RollItem, RollNo, ShipLength) VALUES \n");
+                for (int j = 0; j < chunk.size(); j++) {
+                    com.trax.eco.payload.request.RollItemDto item = chunk.get(j);
+                    sql.append("(N'").append(escapeSql(item.getQrCode())).append("', ")
+                       .append("N'").append(escapeSql(item.getBatchNo())).append("', ")
+                       .append("N'").append(escapeSql(item.getRollItem())).append("', ")
+                       .append("N'").append(escapeSql(item.getRollNo())).append("', ")
+                       .append("N'").append(escapeSql(item.getShipLength())).append("')");
+                    
+                    if (j < chunk.size() - 1) sql.append(",\n");
+                    else sql.append(";\n");
+                }
+            }
+            
+            sql.append("EXEC InlineFBQCPassRoll '").append(tempTable).append("', ?, ?, ?, ?, ?; \n");
+            sql.append("IF OBJECT_ID('tempdb..").append(tempTable).append("') IS NOT NULL DROP TABLE ").append(tempTable).append("; \n");
+            
+            jdbcTemplate.update(sql.toString(), 
+                request.getGroup(), 
+                request.getRemark(), 
+                username, 
+                factory, 
+                request.getStatus()
+            );
+        } catch (Exception e) {
+            throw new RuntimeException("Error processing bulk pass/fail: " + e.getMessage(), e);
+        }
     }
 }

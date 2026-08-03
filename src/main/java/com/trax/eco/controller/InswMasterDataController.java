@@ -16,7 +16,7 @@ public class InswMasterDataController {
     private InswPushService pushService;
 
     @GetMapping("/{category}")
-    public ResponseEntity<?> getMasterData(@PathVariable String category) {
+    public ResponseEntity<?> getMasterData(@PathVariable("category") String category) {
         return ResponseEntity.ok(Map.of("success", true, "data", pushService.getMasterData(category)));
     }
 
@@ -34,13 +34,13 @@ public class InswMasterDataController {
     }
 
     @PutMapping("/{id}")
-    public ResponseEntity<?> updateMasterData(@PathVariable int id, @RequestBody Map<String, Object> body) {
+    public ResponseEntity<?> updateMasterData(@PathVariable("id") int id, @RequestBody Map<String, Object> body) {
         boolean ok = pushService.updateMasterData(id, body);
         return ResponseEntity.ok(Map.of("success", ok, "data", ok ? "Updated" : "Failed"));
     }
 
     @DeleteMapping("/{id}")
-    public ResponseEntity<?> deleteMasterData(@PathVariable int id) {
+    public ResponseEntity<?> deleteMasterData(@PathVariable("id") int id) {
         boolean ok = pushService.deleteMasterData(id);
         return ResponseEntity.ok(Map.of("success", ok, "data", ok ? "Deleted" : "Failed"));
     }

@@ -24,5 +24,6 @@ public class AiExtractResult {
     private String size;
     private String fabricName;
     private String function;
+    private String technology;
     private String description;
 }

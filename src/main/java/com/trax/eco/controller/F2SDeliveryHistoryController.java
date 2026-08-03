@@ -1,18 +1,15 @@
 package com.trax.eco.controller;
 
+import com.trax.eco.payload.response.ApiResponse;
+import com.trax.eco.security.annotation.CurrentUser;
 import com.trax.eco.security.services.UserDetailsImpl;
 import com.trax.eco.service.F2SDeliveryHistoryService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.core.Authentication;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.*;
-
-import java.util.Map;
 
 @RestController
 @RequestMapping("/api/f2s-delivery/history")
-
 public class F2SDeliveryHistoryController {
 
     @Autowired
@@ -23,20 +20,17 @@ public class F2SDeliveryHistoryController {
      * Filter: FacLine from user.factory, Comment IS NULL, DateCreate in range
      */
     @GetMapping("/manual")
-    public ResponseEntity<?> getManualHistory(
+    public ResponseEntity<ApiResponse<Object>> getManualHistory(
             @RequestParam(required = false) String fromDate,
             @RequestParam(required = false) String toDate,
             @RequestParam(required = false) String poNo,
             @RequestParam(defaultValue = "1") int page,
-            @RequestParam(defaultValue = "100") int size) {
-        try {
-            UserDetailsImpl user = getCurrentUser();
-            // F2S uses Dept (e.g. F2A01) as the line identifier, not Factory
-            var result = historyService.getManualHistory(user.getDept(), fromDate, toDate, poNo, page, size);
-            return ResponseEntity.ok(result);
-        } catch (Exception e) {
-            return ResponseEntity.status(500).body(Map.of("error", e.getMessage()));
-        }
+            @RequestParam(defaultValue = "100") int size,
+            @CurrentUser UserDetailsImpl user) {
+        
+        // F2S uses Dept (e.g. F2A01) as the line identifier, not Factory
+        var result = historyService.getManualHistory(user.getDept(), fromDate, toDate, poNo, page, size);
+        return ResponseEntity.ok(ApiResponse.success(result));
     }
 
     /**
@@ -44,24 +38,16 @@ public class F2SDeliveryHistoryController {
      * Filter: Factory from user.factory, IsActive = 1, SysCreateDate in range
      */
     @GetMapping("/auto")
-    public ResponseEntity<?> getAutoHistory(
+    public ResponseEntity<ApiResponse<Object>> getAutoHistory(
             @RequestParam(required = false) String fromDate,
             @RequestParam(required = false) String toDate,
             @RequestParam(required = false) String poNo,
             @RequestParam(defaultValue = "1") int page,
-            @RequestParam(defaultValue = "100") int size) {
-        try {
-            UserDetailsImpl user = getCurrentUser();
-            // F2S uses Dept (e.g. F2A01) as the line identifier, not Factory
-            var result = historyService.getAutoHistory(user.getDept(), fromDate, toDate, poNo, page, size);
-            return ResponseEntity.ok(result);
-        } catch (Exception e) {
-            return ResponseEntity.status(500).body(Map.of("error", e.getMessage()));
-        }
-    }
-
-    private UserDetailsImpl getCurrentUser() {
-        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        return (UserDetailsImpl) auth.getPrincipal();
+            @RequestParam(defaultValue = "100") int size,
+            @CurrentUser UserDetailsImpl user) {
+        
+        // F2S uses Dept (e.g. F2A01) as the line identifier, not Factory
+        var result = historyService.getAutoHistory(user.getDept(), fromDate, toDate, poNo, page, size);
+        return ResponseEntity.ok(ApiResponse.success(result));
     }
 }

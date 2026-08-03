@@ -2,6 +2,7 @@ package com.trax.eco.controller;
 
 import com.trax.eco.entity.Customer;
 import com.trax.eco.repository.CustomerRepository;
+import com.trax.eco.payload.response.ApiResponse;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -17,8 +18,8 @@ public class CustomerController {
     private CustomerRepository customerRepository;
 
     @GetMapping
-    public ResponseEntity<List<Customer>> getAllCustomers() {
+    public ResponseEntity<ApiResponse<List<Customer>>> getAllCustomers() {
         List<Customer> customers = customerRepository.findAllByOrderByCustmNameAsc();
-        return ResponseEntity.ok(customers);
+        return ResponseEntity.ok(ApiResponse.success(customers));
     }
 }

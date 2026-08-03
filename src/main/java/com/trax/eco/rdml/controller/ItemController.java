@@ -38,10 +38,14 @@ public class ItemController {
             @RequestParam(value = "location", required = false) String location,
             @RequestParam(value = "holder", required = false) String holder,
             @RequestParam(value = "parentId", required = false) Long parentId,
+            @RequestParam(value = "garmentCategory", required = false) String garmentCategory,
+            @RequestParam(value = "sportCategory", required = false) String sportCategory,
+            @RequestParam(value = "styleNo", required = false) String styleNo,
+            @RequestParam(value = "sampleStage", required = false) String sampleStage,
             @RequestParam(value = "page", defaultValue = "0") int page,
             @RequestParam(value = "size", defaultValue = "20") int size
     ) {
-        return ResponseEntity.ok(itemService.search(itemType, keyword, itemCode, category, supplierName, color, origin, location, holder, parentId, page, size));
+        return ResponseEntity.ok(itemService.search(itemType, keyword, itemCode, category, supplierName, color, origin, location, holder, parentId, garmentCategory, sportCategory, styleNo, sampleStage, page, size));
     }
 
     // GET /api/items/{id}

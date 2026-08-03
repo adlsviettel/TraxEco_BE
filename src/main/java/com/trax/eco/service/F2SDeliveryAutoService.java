@@ -78,24 +78,28 @@ public class F2SDeliveryAutoService {
                 agvReq.put("Datas", agvDatas);
 
                 org.springframework.web.client.RestTemplate rest = new org.springframework.web.client.RestTemplate();
-                org.springframework.http.ResponseEntity<String> agvRes = rest.postForEntity(
-                        "http://171.10.1.128:8099/api/WMS/IwmsCallLmr", 
-                        agvReq, 
-                        String.class
-                );
+                try {
+                    org.springframework.http.ResponseEntity<String> agvRes = rest.postForEntity(
+                            "http://171.10.1.128:8099/api/WMS/IwmsCallLmr", 
+                            agvReq, 
+                            String.class
+                    );
 
-                if (agvRes.getStatusCode().is2xxSuccessful() && agvRes.getBody() != null) {
-                    com.fasterxml.jackson.databind.JsonNode root = new com.fasterxml.jackson.databind.ObjectMapper().readTree(agvRes.getBody());
-                    if (root != null && "200".equals(root.path("Code").asText())) {
-                        String processId = root.path("Data").asText();
-                        // 4. Update process ID tracking
-                        jdbcTemplate.update("EXEC dbo.usp_EnlineAgvDataCapture_AgvGet_V1 @pFacLine = ?, @pProcess = ?, @pXMLEnlineAgvDataCapture = ?",
-                                req.getFacLine(), processId, xmlStr);
+                    if (agvRes.getStatusCode().is2xxSuccessful() && agvRes.getBody() != null) {
+                        com.fasterxml.jackson.databind.JsonNode root = new com.fasterxml.jackson.databind.ObjectMapper().readTree(agvRes.getBody());
+                        if (root != null && "200".equals(root.path("code").asText())) {
+                            String processId = root.path("data").asText();
+                            // 4. Update process ID tracking
+                            jdbcTemplate.update("EXEC dbo.usp_EnlineAgvDataCapture_AgvGet_V1 @pFacLine = ?, @pProcess = ?, @pXMLEnlineAgvDataCapture = ?",
+                                    req.getFacLine(), processId, xmlStr);
+                        } else {
+                            throw new RuntimeException("AGV từ chối (Code != 200). Trả về: " + agvRes.getBody());
+                        }
                     } else {
-                        throw new RuntimeException("AGV từ chối (Code != 200). Trả về: " + agvRes.getBody());
+                        throw new RuntimeException("Crashed connecting to AGV Server HTTP " + agvRes.getStatusCode());
                     }
-                } else {
-                    throw new RuntimeException("Crashed connecting to AGV Server HTTP " + agvRes.getStatusCode());
+                } catch (org.springframework.web.client.HttpStatusCodeException e) {
+                    throw new RuntimeException("Hệ thống AGV báo lỗi: " + e.getResponseBodyAsString());
                 }
             }
             return true;

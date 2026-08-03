@@ -20,11 +20,30 @@ public class PlanLoadController {
      */
     @GetMapping
     public ResponseEntity<?> getPlanLoad(
-            @RequestParam String date,
-            @RequestParam(defaultValue = "Adidas") String customer) {
+            @RequestParam("date") String date,
+            @RequestParam(value = "customer", defaultValue = "Adidas") String customer) {
         try {
             var result = planLoadService.getPlanLoad(date, customer);
             return ResponseEntity.ok(result);
+        } catch (Exception e) {
+            return ResponseEntity.status(500).body(Map.of("error", e.getMessage()));
+        }
+    }
+
+    @GetMapping("/comment/{poNo}")
+    public ResponseEntity<?> getComment(@PathVariable("poNo") String poNo) {
+        try {
+            return ResponseEntity.ok(planLoadService.getComment(poNo));
+        } catch (Exception e) {
+            return ResponseEntity.status(500).body(Map.of("error", e.getMessage()));
+        }
+    }
+
+    @PostMapping("/comment")
+    public ResponseEntity<?> saveComment(@RequestBody Map<String, Object> payload) {
+        try {
+            planLoadService.saveComment(payload);
+            return ResponseEntity.ok(Map.of("message", "Success"));
         } catch (Exception e) {
             return ResponseEntity.status(500).body(Map.of("error", e.getMessage()));
         }

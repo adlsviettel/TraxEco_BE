@@ -37,6 +37,9 @@ public class ItemFabric {
     @Column(name = "`function`", length = 255)
     private String function;
 
+    @Column(length = 255)
+    private String technology;
+
     @Column(name = "weight_gsm", precision = 10, scale = 2)
     private BigDecimal weightGsm;
 

@@ -7,6 +7,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.*;
+import com.trax.eco.payload.response.ApiResponse;
+import com.trax.eco.security.annotation.CurrentUser;
 
 import java.util.Map;
 
@@ -17,15 +19,6 @@ public class ActivityTrackingController {
     @Autowired
     private ActivityTrackingService trackingService;
 
-    private String getUsername() {
-        try {
-            var auth = SecurityContextHolder.getContext().getAuthentication();
-            if (auth != null && auth.getPrincipal() instanceof UserDetailsImpl user) {
-                return user.getUsername();
-            }
-        } catch (Exception ignored) {}
-        return "anonymous";
-    }
 
     private String getClientIp(HttpServletRequest request) {
         String xff = request.getHeader("X-Forwarded-For");
@@ -40,16 +33,16 @@ public class ActivityTrackingController {
      * Body: { "action": "PAGE_VISIT", "module": "F2S_DELIVERY", "details": "/deliver" }
      */
     @PostMapping("/log")
-    public ResponseEntity<?> logActivity(@RequestBody Map<String, String> payload, HttpServletRequest request) {
+    public ResponseEntity<ApiResponse<Object>> logActivity(@RequestBody Map<String, String> payload, HttpServletRequest request, @CurrentUser UserDetailsImpl user) {
         String action = payload.getOrDefault("action", "UNKNOWN");
         String module = payload.get("module");
         String details = payload.get("details");
-        String username = getUsername();
+        String username = (user != null) ? user.getUsername() : "anonymous";
         String ip = getClientIp(request);
         String ua = request.getHeader("User-Agent");
 
         trackingService.logActivity(username, action, module, details, ip, ua);
-        return ResponseEntity.ok(Map.of("status", "ok"));
+        return ResponseEntity.ok(ApiResponse.success(Map.of("status", "ok")));
     }
 
     /**
@@ -57,20 +50,20 @@ public class ActivityTrackingController {
      * Body: { "page": "/deliver" }
      */
     @PostMapping("/heartbeat")
-    public ResponseEntity<?> heartbeat(@RequestBody Map<String, String> payload, HttpServletRequest request) {
-        String username = getUsername();
+    public ResponseEntity<ApiResponse<Object>> heartbeat(@RequestBody Map<String, String> payload, HttpServletRequest request, @CurrentUser UserDetailsImpl user) {
+        String username = (user != null) ? user.getUsername() : "anonymous";
         String page = payload.getOrDefault("page", "");
         String ip = getClientIp(request);
 
         trackingService.logActivity(username, "HEARTBEAT", null, page, ip, null);
-        return ResponseEntity.ok(Map.of("status", "ok"));
+        return ResponseEntity.ok(ApiResponse.success(Map.of("status", "ok")));
     }
 
     /**
      * GET /api/tracking/activities?username=&action=&module=&fromDate=&toDate=&limit=200
      */
     @GetMapping("/activities")
-    public ResponseEntity<?> getActivities(
+    public ResponseEntity<ApiResponse<Object>> getActivities(
             @RequestParam(required = false) String username,
             @RequestParam(required = false) String action,
             @RequestParam(required = false) String module,
@@ -78,25 +71,25 @@ public class ActivityTrackingController {
             @RequestParam(required = false) String toDate,
             @RequestParam(defaultValue = "200") int limit
     ) {
-        return ResponseEntity.ok(trackingService.getActivities(username, action, module, fromDate, toDate, limit));
+        return ResponseEntity.ok(ApiResponse.success(trackingService.getActivities(username, action, module, fromDate, toDate, limit)));
     }
 
     /**
      * GET /api/tracking/online-users
      */
     @GetMapping("/online-users")
-    public ResponseEntity<?> getOnlineUsers() {
-        return ResponseEntity.ok(trackingService.getOnlineUsers());
+    public ResponseEntity<ApiResponse<Object>> getOnlineUsers() {
+        return ResponseEntity.ok(ApiResponse.success(trackingService.getOnlineUsers()));
     }
 
     /**
      * GET /api/tracking/stats?fromDate=&toDate=
      */
     @GetMapping("/stats")
-    public ResponseEntity<?> getStats(
+    public ResponseEntity<ApiResponse<Object>> getStats(
             @RequestParam(required = false) String fromDate,
             @RequestParam(required = false) String toDate
     ) {
-        return ResponseEntity.ok(trackingService.getStats(fromDate, toDate));
+        return ResponseEntity.ok(ApiResponse.success(trackingService.getStats(fromDate, toDate)));
     }
 }

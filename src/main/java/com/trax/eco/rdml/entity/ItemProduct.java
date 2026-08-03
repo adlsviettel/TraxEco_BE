@@ -63,4 +63,7 @@ public class ItemProduct {
 
     @Column(name = "fob_price", precision = 12, scale = 2)
     private BigDecimal fobPrice;
+
+    @Column(name = "garment_test")
+    private Boolean garmentTest;
 }

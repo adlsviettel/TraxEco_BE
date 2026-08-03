@@ -38,7 +38,7 @@ public class UpdateLocationService {
         
         // --- Tích hợp Dữ liệu Đếm Thùng cho Bản Đồ ---
         String sqlCounts = "SELECT LTRIM(RTRIM(CTNLocation)) as CTNLocation, COUNT(*) as cartonCount FROM DtradeProduction.dbo.InlineFGsWHCTNMaster WITH (NOLOCK) " +
-                           "WHERE Factory = ? AND ShipStatus IS NULL AND CTNLocation IS NOT NULL " +
+                           "WHERE Factory = ? AND ShipStatus IS NULL AND ReScan IS NULL AND CTNLocation IS NOT NULL " +
                            "AND SysCreateDate >= DATEADD(year, -1, GETDATE()) ";
         List<Map<String, Object>> countList;
         if (poNo != null && !poNo.trim().isEmpty()) {
@@ -97,7 +97,7 @@ public class UpdateLocationService {
     public List<Map<String, Object>> getCartonsByLocation(String location, String factoryCode) {
         String sql = "SELECT CTNBarCode as barcode, PONo as po, CTNNo as ctnNo, CTNSeriNo as seriNo, CONVERT(varchar, SysCreateDate, 120) as scanDate " +
                      "FROM DtradeProduction.dbo.InlineFGsWHCTNMaster WITH (NOLOCK) " +
-                     "WHERE ShipStatus IS NULL AND LTRIM(RTRIM(CTNLocation)) = LTRIM(RTRIM(?)) AND Factory = ? " +
+                     "WHERE ShipStatus IS NULL AND ReScan IS NULL AND LTRIM(RTRIM(CTNLocation)) = LTRIM(RTRIM(?)) AND Factory = ? " +
                      "AND SysCreateDate >= DATEADD(year, -1, GETDATE()) " +
                      "ORDER BY CTNSeriNo ASC";
         return jdbcTemplate.queryForList(sql, location, factoryCode);
@@ -154,12 +154,12 @@ public class UpdateLocationService {
                         "    from #PkList a\n" +
                         "    inner join DtradeProduction.dbo.InlineFGsWHCTNMaster b WITH (NOLOCK)\n" +
                         "    on a.CTNSeriNo = b.CTNSeriNo\n" +
-                        "    where b.PONo = @PONo and b.ShipStatus is null;\n" +
+                        "    where b.PONo = @PONo and b.ShipStatus is null and b.ReScan is null;\n" +
                         "\n" +
                         "    /* Result 0: Carton info */\n" +
                         "    select a.PONo, a.CTNNo, a.CTNSeriNo, sum(a.PackedQty) PackedQty, a.PlanRefNo,\n" +
                         "           (select top 1 CTNLocation from #PkList_IN where CTNBarCode = @CTNBarCode order by RecNo desc) as CTNLocation,\n" +
-                        "           (select top 1 Factory from DtradeProduction.dbo.InlineFGsWHCTNMaster WITH (NOLOCK) where PONo = a.PONo) as Factory\n" +
+                        "           coalesce((select top 1 Factory from DtradeProduction.dbo.InlineFGsWHCTNMaster WITH (NOLOCK) where CTNSeriNo = a.CTNSeriNo and ReScan is null order by RecNo desc), @Fac) as Factory\n" +
                         "    from #PkList a\n" +
                         "    where a.CTNSeriNo = @CTNSeriNo\n" +
                         "    group by a.PONo, a.CTNNo, a.CTNSeriNo, a.PlanRefNo;\n" +
@@ -186,7 +186,7 @@ public class UpdateLocationService {
                         "    /* Result 2: Current Location */\n" +
                         "    select CTNLocation,count(CTNLocation) CTNQty\n" +
                         "    from DtradeProduction.dbo.InlineFGsWHCTNMaster WITH (NOLOCK)\n" +
-                        "    where CTNLocation in (select distinct CTNLocation from #PkList_IN) and ShipStatus is null and CTNLocation is not null\n" +
+                        "    where CTNLocation in (select distinct CTNLocation from #PkList_IN) and ShipStatus is null and ReScan is null and CTNLocation is not null\n" +
                         "    group by CTNLocation;\n" +
                         "\n" +
                         "    declare @exists nvarchar(255) = (select top 1 CTNBarCode\n" +
@@ -328,6 +328,7 @@ public class UpdateLocationService {
             String locSql = "SELECT TOP 1 CTNLocation FROM DtradeProduction.dbo.InlineFGsWHCTNMaster WITH(NOLOCK) " +
                             "WHERE CTNBarCode = ? AND CTNLocation IS NOT NULL " +
                             "AND (coalesce(ShipStatus,'') not in ('del','Rv') or ShipStatus = '2Ln') " +
+                            "AND ReScan IS NULL " +
                             "ORDER BY RecNo DESC";
             List<String> locs = jdbcTemplate.queryForList(locSql, String.class, barcode);
             if (!locs.isEmpty() && locs.get(0) != null && !locs.get(0).trim().isEmpty()) {
@@ -344,7 +345,8 @@ public class UpdateLocationService {
     private ScanCartonResponse scanCartonFallback(String barcode) {
         String sql = "SELECT TOP 1 PONo, CTNNo, CTNSeriNo, PackedQty, CTNBarCode, Factory " +
                      "FROM dbo.InlineFGsWHCTNMaster WITH(NOLOCK) " +
-                     "WHERE CTNBarCode = ? OR CTNSeriNo = ?";
+                     "WHERE (CTNBarCode = ? OR CTNSeriNo = ?) AND ReScan IS NULL " +
+                     "ORDER BY RecNo DESC";
 
         List<ScanCartonResponse> results = jdbcTemplate.query(sql, (rs, rowNum) -> {
             ScanCartonResponse r = new ScanCartonResponse();
@@ -391,15 +393,14 @@ public class UpdateLocationService {
             throw new IllegalArgumentException("No items to update");
         }
 
-        String sql = "UPDATE dbo.InlineFGsWHCTNMaster SET CTNLocation = ?, PalletNm = ?, Factory = ?, UpdatedBy = ?, SysUpdateDate = GETDATE() WHERE CTNBarCode = ?";
+        String sql = "UPDATE dbo.InlineFGsWHCTNMaster SET CTNLocation = ?, PalletNm = ?, Factory = ? WHERE CTNBarCode = ?";
         
         int[][] updateCounts = jdbcTemplate.batchUpdate(sql, items, 100,
             (PreparedStatement ps, UpdateLocationBatchRequest.Item item) -> {
                 ps.setString(1, item.getLocationCode());
                 ps.setString(2, item.getPalletNm());
-                ps.setString(3, item.getFactory() != null ? item.getFactory() : "F2");
-                ps.setString(4, item.getUpdatedBy() != null ? item.getUpdatedBy() : "API_USER");
-                ps.setString(5, item.getBarCode());
+                ps.setString(3, item.getFactory() != null ? item.getFactory() : "");
+                ps.setString(4, item.getBarCode());
             });
 
         int totalUpdated = 0;

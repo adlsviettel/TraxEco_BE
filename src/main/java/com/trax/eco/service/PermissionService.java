@@ -44,6 +44,19 @@ public class PermissionService {
     /**
      * Role label from RoleLevel
      */
+    
+    public boolean hasAdminAccess(String username, Integer roleLevel) {
+        if (roleLevel != null && roleLevel <= 2) return true;
+        List<Map<String, Object>> perms = getUserPermissions(username);
+        for (Map<String, Object> p : perms) {
+            String pageCode = (String) p.get("pageCode");
+            if (pageCode != null && pageCode.toLowerCase().endsWith("admin") && Boolean.TRUE.equals(p.get("canView"))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public String getRoleLabel(Integer roleLevel) {
         if (roleLevel == null) return "Worker";
         switch (roleLevel) {
@@ -81,11 +94,29 @@ public class PermissionService {
         return result;
     }
 
+    public Set<String> getEmployeeCodesByAppAccess(String appCode) {
+        if (appCode == null || appCode.isBlank()) return Collections.emptySet();
+        String sql = "SELECT EmployeeCode FROM dbo.AppPermissions WHERE AppCode = ?";
+        Set<String> result = new HashSet<>();
+        try (Connection conn = dataSource.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, appCode.trim());
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    result.add(rs.getString("EmployeeCode").trim());
+                }
+            }
+        } catch (SQLException e) {
+            logger.error("Error getting employee codes by app: {}", e.getMessage(), e);
+        }
+        return result;
+    }
+
     /**
      * Get all users with their permissions (for admin panel) — from Accounts table
      */
     public List<Map<String, Object>> getAllUsersWithPermissions() {
-        String sql = "SELECT a.EmployeeCode, a.EmployeeName, a.Factory, a.Dept, a.Section, a.RoleLevel, a.IsActive, " +
+        String sql = "SELECT a.EmployeeCode, a.EmployeeName, a.Email, a.Factory, a.Dept, a.Section, a.RoleLevel, a.IsActive, " +
                 "p.PageCode, p.CanView, p.CanAdd, p.CanEdit, p.CanDelete, p.CanExport, " +
                 "ISNULL(p.CanBypassCheck, 0) AS CanBypassCheck, " +
                 "ISNULL(p.BypassQC, 0) AS BypassQC, ISNULL(p.BypassRelax, 0) AS BypassRelax, " +
@@ -109,6 +140,7 @@ public class PermissionService {
                     Integer roleLevel = rs.getObject("RoleLevel") != null ? rs.getInt("RoleLevel") : 4;
                     user.put("employeeCode", empCode);
                     user.put("employeeName", rs.getString("EmployeeName"));
+                    user.put("email", rs.getString("Email"));
                     user.put("factory", rs.getString("Factory"));
                     user.put("dept", rs.getString("Dept"));
                     user.put("section", rs.getString("Section"));
@@ -301,8 +333,69 @@ public class PermissionService {
         return result;
     }
 
+    /**
+     * Get emails of all users who have access to TCC app
+     */
+    public List<String> getTccUsersEmails() {
+        String sql = "SELECT DISTINCT a.Email FROM dbo.Accounts a " +
+                     "INNER JOIN dbo.Permissions p ON a.EmployeeCode = p.EmployeeCode " +
+                     "WHERE p.PageCode = 'tcc_receive_email' AND p.CanView = 1 " +
+                     "AND a.IsActive = 1 AND a.Email IS NOT NULL AND a.Email <> ''";
+        List<String> emails = new ArrayList<>();
+        try (Connection conn = dataSource.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ResultSet rs = ps.executeQuery();
+            while (rs.next()) {
+                emails.add(rs.getString("Email").trim());
+            }
+        } catch (SQLException e) {
+            logger.error("Error getting TCC users emails: {}", e.getMessage(), e);
+        }
+        return emails;
+    }
+
+    public String getUserEmail(String employeeCode) {
+        if (employeeCode == null || employeeCode.trim().isEmpty()) return null;
+        String code = employeeCode;
+        if (code.contains(" - ")) {
+            code = code.split(" - ")[0].trim();
+        }
+        String sql = "SELECT Email FROM dbo.Accounts WHERE EmployeeCode = ?";
+        try (Connection conn = dataSource.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, code);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) {
+                    String email = rs.getString("Email");
+                    return (email != null && !email.trim().isEmpty()) ? email.trim() : null;
+                }
+            }
+        } catch (SQLException e) {
+            logger.error("Error getting user email for {}: {}", code, e.getMessage());
+        }
+        return null;
+    }
+
     @jakarta.annotation.PostConstruct
     public void initPagesTable() {
+        try (Connection conn = dataSource.getConnection();
+             Statement st = conn.createStatement()) {
+            st.execute("""
+                IF NOT EXISTS (SELECT * FROM sys.objects WHERE object_id = OBJECT_ID(N'[dbo].[Pages]') AND type in (N'U'))
+                BEGIN
+                    CREATE TABLE [dbo].[Pages](
+                        [PageCode] [varchar](50) NOT NULL PRIMARY KEY,
+                        [PageName] [nvarchar](100) NOT NULL,
+                        [AppCode] [varchar](50) NOT NULL,
+                        [SortOrder] [int] NOT NULL DEFAULT 0,
+                        [IsActive] [bit] NOT NULL DEFAULT 1
+                    )
+                END
+            """);
+        } catch (SQLException e) {
+            logger.error("Could not init Pages table", e);
+        }
+
         String sql = "IF NOT EXISTS (SELECT 1 FROM dbo.Pages WHERE PageCode = 'fb_dashboard') INSERT INTO dbo.Pages (PageCode, PageName, AppCode, SortOrder, IsActive) VALUES ('fb_dashboard', 'Fabric Dashboard', 'FABRIC_WH', 10, 1);" +
                      "IF NOT EXISTS (SELECT 1 FROM dbo.Pages WHERE PageCode = 'fb_pklist') INSERT INTO dbo.Pages (PageCode, PageName, AppCode, SortOrder, IsActive) VALUES ('fb_pklist', 'Packing List', 'FABRIC_WH', 11, 1);" +
                      "IF NOT EXISTS (SELECT 1 FROM dbo.Pages WHERE PageCode = 'fb_upload_pklist') INSERT INTO dbo.Pages (PageCode, PageName, AppCode, SortOrder, IsActive) VALUES ('fb_upload_pklist', 'Upload PKList', 'FABRIC_WH', 12, 1);" +
@@ -316,7 +409,10 @@ public class PermissionService {
                      "DELETE FROM dbo.Pages WHERE PageCode = 'fb_scan_relax';" +
                      "IF NOT EXISTS (SELECT 1 FROM dbo.Pages WHERE PageCode = 'fb_report') INSERT INTO dbo.Pages (PageCode, PageName, AppCode, SortOrder, IsActive) VALUES ('fb_report', 'Issue Report', 'FABRIC_WH', 17, 1);" +
                      "IF NOT EXISTS (SELECT 1 FROM dbo.Pages WHERE PageCode = 'fb_tracking') INSERT INTO dbo.Pages (PageCode, PageName, AppCode, SortOrder, IsActive) VALUES ('fb_tracking', 'Tracking Logs', 'FABRIC_WH', 18, 1);" +
-                     "IF NOT EXISTS (SELECT 1 FROM dbo.Pages WHERE PageCode = 'fb_admin') INSERT INTO dbo.Pages (PageCode, PageName, AppCode, SortOrder, IsActive) VALUES ('fb_admin', 'Admin', 'FABRIC_WH', 19, 1);";
+                     "IF NOT EXISTS (SELECT 1 FROM dbo.Pages WHERE PageCode = 'fb_admin') INSERT INTO dbo.Pages (PageCode, PageName, AppCode, SortOrder, IsActive) VALUES ('fb_admin', 'Admin', 'FABRIC_WH', 19, 1);" +
+                     "IF NOT EXISTS (SELECT 1 FROM dbo.Pages WHERE PageCode = 'coo_dashboard') INSERT INTO dbo.Pages (PageCode, PageName, AppCode, SortOrder, IsActive) VALUES ('coo_dashboard', 'Dashboard', 'COO', 10, 1);" +
+                     "IF NOT EXISTS (SELECT 1 FROM dbo.Pages WHERE PageCode = 'coo_import') INSERT INTO dbo.Pages (PageCode, PageName, AppCode, SortOrder, IsActive) VALUES ('coo_import', 'Data Sync', 'COO', 20, 1);" +
+                     "IF NOT EXISTS (SELECT 1 FROM dbo.Pages WHERE PageCode = 'coo_admin') INSERT INTO dbo.Pages (PageCode, PageName, AppCode, SortOrder, IsActive) VALUES ('coo_admin', 'Admin', 'COO', 90, 1);";
         try (Connection conn = dataSource.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.executeUpdate();

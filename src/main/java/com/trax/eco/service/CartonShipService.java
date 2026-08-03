@@ -94,12 +94,13 @@ public class CartonShipService {
         }
 
         String recordDate = java.time.LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMMdd"));
-        String shipMarks = plateNo1 + strDateTime;
+        String safePlateNo = plateNo1.length() > 13 ? plateNo1.substring(0, 13) : plateNo1;
+        String shipMarks = safePlateNo + strDateTime;
 
         // Execute InlineFGsWHShpTrk_1 logic directly or call SP
         // Since original C# calls the SP using inline sql with exec, we can do the same
-        String execShpTrk = "EXEC dbo.InlineFGsWHShpTrk_1 ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?";
-        jdbcTemplate.update(execShpTrk, recordDate, shipMarks, plateNo1, plateNo2, sealNo1, sealNo2, sealNo3, driverName, phoneNo, username, deviceId, String.valueOf(number));
+        String execShpTrk = "EXEC dbo.InlineFGsWHShpTrk_1 ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?";
+        jdbcTemplate.update(execShpTrk, plateNo1, plateNo2, sealNo1, sealNo2, sealNo3, driverName, phoneNo, username, deviceId, shipMarks, String.valueOf(number));
 
         // Use a temporary table logic mimicking C# or just simple dynamic SQL
         // The original C# creates a real table named 'A' + strDateTime, bulk copies, runs SP and drops.

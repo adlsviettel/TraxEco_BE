@@ -58,6 +58,7 @@ public class ItemDto {
         private String composition;       // 3 options: Synthetic, Natural, Natural blend
         private String compositionDetail;
         private String function;
+        private String technology;
         private BigDecimal weightGsm;
         private BigDecimal cuttableWidth;
         private String colorName;
@@ -97,6 +98,7 @@ public class ItemDto {
         private String mainComposition;
         private String liningComposition;
         private BigDecimal fobPrice;
+        private Boolean garmentTest;
     }
 
     @Data
