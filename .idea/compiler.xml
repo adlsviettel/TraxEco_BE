@@ -8,6 +8,14 @@
         <sourceTestOutputDir name="target/generated-test-sources/test-annotations" />
         <outputRelativeToContentRoot value="true" />
         <module name="scan-backend" />
+      </profile>
+      <profile name="Annotation profile for TraxEco_BE" enabled="true">
+        <sourceOutputDir name="target/generated-sources/annotations" />
+        <sourceTestOutputDir name="target/generated-test-sources/test-annotations" />
+        <outputRelativeToContentRoot value="true" />
+        <processorPath useClasspath="false">
+          <entry name="$MAVEN_REPOSITORY$/org/projectlombok/lombok/1.18.34/lombok-1.18.34.jar" />
+        </processorPath>
         <module name="traxeco-backend" />
       </profile>
     </annotationProcessing>
@@ -15,7 +23,7 @@
   <component name="JavacSettings">
     <option name="ADDITIONAL_OPTIONS_OVERRIDE">
       <module name="scan-backend" options="-parameters" />
-      <module name="traxeco-backend" options="-parameters" />
+      <module name="traxeco-backend" options="-parameters -parameters" />
     </option>
   </component>
 </project>

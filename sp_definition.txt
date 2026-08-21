@@ -1,0 +1,92 @@
+CREATE PROC [dbo].[InlineFGsWHGetDataInjectPrint]
+@pPO NVARCHAR(20)
+AS
+/*
+EXEC dbo.InlineFGsWHGetDataInjectPrint @pPO = '4801257619';
+*/
+BEGIN
+	IF OBJECT_ID('tempdb..#Data_PKList') IS NOT NULL
+		DROP TABLE #Data_PKList;
+
+	SELECT PlanRefNo,PONo,BuyerItem,ModelNo,CustSize,ManuSize,CTNNo,
+	       SUM(PackedQty) AS PackedQty,
+	       MAX(NULLIF(GrssW, ' ')) AS GrssW,
+	       MAX(NULLIF(NetW, ' ')) AS NetW,
+	       MAX(NULLIF(CTNL, ' ')) AS CTNL,
+	       MAX(NULLIF(CTNW, ' ')) AS CTNW,
+	       MAX(NULLIF(CTNH, ' ')) AS CTNH
+	INTO #Data_PKList
+	FROM dbo.InlineFGsWHPkList WITH (NOLOCK)
+	WHERE PONo = @pPO
+	GROUP BY PlanRefNo,PONo,BuyerItem,ModelNo,CustSize,ManuSize,CTNNo;
+
+	IF OBJECT_ID('tempdb..#Data_PKList_Combine') IS NOT NULL
+		DROP TABLE #Data_PKList_Combine;
+
+	SELECT *
+	INTO #Data_PKList_Combine
+	FROM
+	(SELECT DISTINCT a.*,b.OrderNo,
+        CASE WHEN CHARINDEX('-',b.Style) > 0 THEN SUBSTRING(b.Style,0,CHARINDEX('-',b.Style)) ELSE b.Style END Style,
+        b.LotRef,b.Label,
+        CASE 
+            WHEN coh.Cust_Code = 'PUMA' THEN REPLACE(REPLACE(c.Article,'_','-'), 'R-', '-')
+            ELSE REPLACE(c.Article,'_','-') 
+        END AS ArtNo
+	FROM #Data_PKList a
+	INNER JOIN dbo.saoship b WITH (NOLOCK)
+		ON a.PONo = b.ExtDesc2
+	INNER JOIN dbo.FCTypeGM c WITH (NOLOCK)
+		ON b.OrderNo = c.OrderNo COLLATE Chinese_Taiwan_Stroke_BIN AND b.LotRef = c.PONo COLLATE Chinese_Taiwan_Stroke_BIN AND b.Style = c.Style COLLATE Chinese_Taiwan_Stroke_BIN
+    LEFT JOIN dbo.Tx_CustOrderHeader coh WITH (NOLOCK)
+        ON b.OrderNo = coh.Order_No COLLATE Chinese_Taiwan_Stroke_BIN
+    ) a
+	ORDER BY CAST(a.CTNNo AS INT);
+
+	IF OBJECT_ID('tempdb..#Data_ArtName') IS NOT NULL
+		DROP TABLE #Data_ArtName;
+
+	DECLARE @pStyle NVARCHAR(30) = (SELECT DISTINCT Style FROM #Data_PKList_Combine);
+	SELECT DISTINCT 
+	 InventTable.ITEMID Style
+	 ,EcoResProductTranslation.NAME ArtName
+	INTO #Data_ArtName
+	FROM [192.168.70.115].AxDB.dbo.InventTable AS InventTable
+	INNER JOIN [192.168.70.115].AxDB.dbo.EcoResProduct AS EcoResProduct 
+		ON InventTable.PRODUCT = EcoResProduct.RECID
+
+	LEFT JOIN [192.168.70.115].AxDB.dbo.EcoResProductMasterModelingPolicy AS EcoResProductMasterModelingPolicy 
+		ON EcoResProduct.PRODUCTMASTER = EcoResProductMasterModelingPolicy.PRODUCTMASTER
+
+	LEFT JOIN [192.168.70.115].AxDB.dbo.EcoResProductTranslation AS EcoResProductTranslation 
+		ON EcoResProduct.RECID = EcoResProductTranslation.PRODUCT 
+		AND EcoResProductTranslation.LANGUAGEID = 'en-US'
+	WHERE InventTable.ITEMID = @pStyle
+
+	IF OBJECT_ID('tempdb..#Data_Finish') IS NOT NULL
+		DROP TABLE #Data_Finish;
+
+	SELECT a.PlanRefNo,a.PONo,a.BuyerItem,a.ModelNo,a.CustSize,a.ManuSize,a.CTNNo,a.PackedQty,a.GrssW,a.NetW,a.CTNL,a.CTNW,a.CTNH,a.Style,a.LotRef,a.Label,a.ArtNo,b.ArtName,ROW_NUMBER() OVER (ORDER BY CAST(a.CTNNo AS INT)) AS Rnum
+	INTO #Data_Finish
+	FROM #Data_PKList_Combine a
+	INNER JOIN #Data_ArtName b
+		ON a.Style = b.Style COLLATE Chinese_Taiwan_Stroke_BIN
+	ORDER BY CAST(a.CTNNo AS INT)
+	;
+
+	UPDATE D1
+	SET D1.GrssW = D2.GrssW
+		, D1.NetW = D2.NetW
+		, D1.CTNL = D2.CTNL
+		, D1.CTNW = D2.CTNW
+		, D1.CTNH = D2.CTNH	
+	FROM #Data_Finish D1  
+		INNER JOIN #Data_Finish D2 ON D2.CTNNo = D1.CTNNo AND D2.GrssW IS NOT NULL AND D2.GrssW <> ' ' AND D2.GrssW <> ''
+	WHERE D1.GrssW IS NULL OR D1.GrssW = ' ' OR D1.GrssW = ''; 
+
+	SELECT a.PlanRefNo, a.PONo, a.BuyerItem, a.ModelNo, a.CustSize, a.ManuSize, a.CTNNo, a.PackedQty, a.GrssW, a.NetW, a.CTNL, a.CTNW, a.CTNH, a.Style, a.LotRef, a.Label, a.ArtNo, a.ArtName, a.Rnum,
+	       m.CustomerInitial, m.PortOfDestination, m.CustomerCoNo
+	FROM #Data_Finish a
+	LEFT JOIN dbo.SmartWHPOManualConfig m ON a.PONo = m.PoNo
+	ORDER BY a.PlanRefNo, CAST(a.CTNNo AS INT)
+END

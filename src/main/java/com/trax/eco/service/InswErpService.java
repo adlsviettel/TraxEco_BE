@@ -20,22 +20,40 @@ public class InswErpService {
     private DataSource dataSource;
 
     /**
-     * Get Stock Opname records from AXDB [192.168.70.115] via 5:00 AM Cutoff
+     * Get Stock Opname & Adjustment records from AXDB [192.168.70.115_tsiiplan] via 5:00 AM Cutoff
+     * Tries executing Stored Procedure SP_INSW_GetErpData first, with fallback to direct OPENQUERY.
      */
     public List<Map<String, Object>> getStockOpnameData(String category, String targetDateStr) {
         if (targetDateStr == null || targetDateStr.trim().isEmpty()) {
             targetDateStr = LocalDate.now().toString();
         }
+        if (category == null || category.trim().isEmpty()) {
+            category = "wip";
+        }
 
+        // 1. Try calling Stored Procedure dbo.SP_INSW_GetErpData
+        try (Connection conn = dataSource.getConnection();
+             CallableStatement cstmt = conn.prepareCall("{call dbo.SP_INSW_GetErpData(?, ?)}")) {
+            cstmt.setString(1, category);
+            cstmt.setString(2, targetDateStr);
+            try (ResultSet rs = cstmt.executeQuery()) {
+                List<Map<String, Object>> result = parseResultSet(rs);
+                if (result != null && !result.isEmpty()) {
+                    logger.info("Successfully fetched {} ERP records via Stored Procedure dbo.SP_INSW_GetErpData", result.size());
+                    return result;
+                }
+            }
+        } catch (SQLException e) {
+            logger.warn("Stored Procedure dbo.SP_INSW_GetErpData not available or failed: {}. Falling back to direct OPENQUERY.", e.getMessage());
+        }
+
+        // 2. Direct OPENQUERY fallback using linked server [192.168.70.115_tsiiplan]
         String categoryFilter = buildCategoryFilter(category);
-
-        // Compute 5AM Cutoff Window
-        // From: targetDate 05:00:00 AM -> To: targetDate+1 05:00:00 AM
         String fromStr = targetDateStr + " 05:00:00";
         String toStr = LocalDate.parse(targetDateStr).plusDays(1).toString() + " 05:00:00";
 
         String openQuerySql = String.format(
-            "SELECT * FROM OPENQUERY([192.168.70.115], '" +
+            "SELECT * FROM OPENQUERY([192.168.70.115_tsiiplan], '" +
             "    SELECT " +
             "        o.REFERENCEID                                       AS nomorDokKegiatan, " +
             "        CONVERT(VARCHAR(19), t.MODIFIEDDATETIME, 120)       AS thoiGianThucTe, " +
@@ -99,34 +117,38 @@ public class InswErpService {
         }
     }
 
-    private List<Map<String, Object>> executeQuery(String sql) {
+    private List<Map<String, Object>> parseResultSet(ResultSet rs) throws SQLException {
         List<Map<String, Object>> result = new ArrayList<>();
+        int idx = 1;
+        while (rs.next()) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("id", "erp-" + (idx++));
+            row.put("nomorDokKegiatan", rs.getString("nomorDokKegiatan") != null ? rs.getString("nomorDokKegiatan") : "DOC-" + idx);
+            row.put("tanggalKegiatan", rs.getString("ngayBaoCaoCutoff5AM"));
+            row.put("thoiGianThucTe", rs.getString("thoiGianThucTe"));
+            row.put("ngayBaoCaoCutoff5AM", rs.getString("ngayBaoCaoCutoff5AM"));
+            row.put("loaiGiaoDichAX", rs.getString("loaiGiaoDichAX"));
+            row.put("kdBarang", rs.getString("kdBarang"));
+            row.put("uraianBarang", rs.getString("uraianBarang") != null ? rs.getString("uraianBarang") : rs.getString("kdBarang"));
+            row.put("hsCode", rs.getString("hsCode"));
+            row.put("jumlah", rs.getDouble("jumlah"));
+            row.put("kdSatuan", rs.getString("kdSatuan") != null ? rs.getString("kdSatuan") : "PCS");
+            row.put("nilai", rs.getDouble("nilai"));
+            row.put("kho", rs.getString("kho") != null ? rs.getString("kho") : "WH-DEFAULT");
+            row.put("statusPush", "idle");
+            result.add(row);
+        }
+        return result;
+    }
+
+    private List<Map<String, Object>> executeQuery(String sql) {
         try (Connection conn = dataSource.getConnection();
              PreparedStatement stmt = conn.prepareStatement(sql);
              ResultSet rs = stmt.executeQuery()) {
-
-            int idx = 1;
-            while (rs.next()) {
-                Map<String, Object> row = new LinkedHashMap<>();
-                row.put("id", "erp-" + (idx++));
-                row.put("nomorDokKegiatan", rs.getString("nomorDokKegiatan") != null ? rs.getString("nomorDokKegiatan") : "DOC-" + idx);
-                row.put("tanggalKegiatan", rs.getString("ngayBaoCaoCutoff5AM"));
-                row.put("thoiGianThucTe", rs.getString("thoiGianThucTe"));
-                row.put("ngayBaoCaoCutoff5AM", rs.getString("ngayBaoCaoCutoff5AM"));
-                row.put("loaiGiaoDichAX", rs.getString("loaiGiaoDichAX"));
-                row.put("kdBarang", rs.getString("kdBarang"));
-                row.put("uraianBarang", rs.getString("uraianBarang") != null ? rs.getString("uraianBarang") : rs.getString("kdBarang"));
-                row.put("hsCode", rs.getString("hsCode"));
-                row.put("jumlah", rs.getDouble("jumlah"));
-                row.put("kdSatuan", rs.getString("kdSatuan") != null ? rs.getString("kdSatuan") : "PCS");
-                row.put("nilai", rs.getDouble("nilai"));
-                row.put("kho", rs.getString("kho") != null ? rs.getString("kho") : "WH-DEFAULT");
-                row.put("statusPush", "idle");
-                result.add(row);
-            }
+            return parseResultSet(rs);
         } catch (SQLException e) {
             logger.error("Error executing AXDB ERP query: {}", e.getMessage(), e);
         }
-        return result;
+        return new ArrayList<>();
     }
 }

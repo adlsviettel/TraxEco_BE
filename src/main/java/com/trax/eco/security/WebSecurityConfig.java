@@ -100,6 +100,7 @@ public class WebSecurityConfig {
                     .requestMatchers("/api/insw/**").permitAll()
                     .requestMatchers("/api/master-data/**").permitAll()
                     .requestMatchers("/api/dashboard/**").permitAll()
+                    .requestMatchers("/api/pending-po/**").permitAll()
                     .requestMatchers("/api/logs/**").permitAll()
                     // Actuator & Admin Client
                     .requestMatchers("/actuator/**").permitAll()
@@ -119,6 +120,7 @@ public class WebSecurityConfig {
                     .requestMatchers("/api/clinic/medicine-public").permitAll()
                     // QC Inspection APIs & WebSockets
                     .requestMatchers("/api/qc/**").permitAll()
+                    .requestMatchers("/api/qc-accessory/**").permitAll()
                     .requestMatchers("/ws-qc/**").permitAll()
                     // QC Dashboard Public APIs
                     .requestMatchers("/api/qcfb/daily-report").permitAll()

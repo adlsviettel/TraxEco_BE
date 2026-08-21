@@ -181,20 +181,50 @@ public class ItemService {
         addLikeOrCondition(jpql, params, "sup", "supplierName", sup);
 
         if (gc != null) {
-            jpql.append(" AND p.garmentCategory IN :gcList");
-            params.put("gcList", java.util.Arrays.asList(gc.split(",")));
+            String[] parts = gc.split(",");
+            jpql.append(" AND (");
+            for (int i = 0; i < parts.length; i++) {
+                if (i > 0) jpql.append(" OR ");
+                String pAlias = "gc" + i;
+                jpql.append("(LOWER(p.garmentCategory) LIKE LOWER(:").append(pAlias)
+                    .append(") OR LOWER(i.category) LIKE LOWER(:").append(pAlias).append("))");
+                params.put(pAlias, "%" + parts[i].trim() + "%");
+            }
+            jpql.append(")");
         }
         if (sc != null) {
-            jpql.append(" AND p.sportCategory IN :scList");
-            params.put("scList", java.util.Arrays.asList(sc.split(",")));
+            String[] parts = sc.split(",");
+            jpql.append(" AND (");
+            for (int i = 0; i < parts.length; i++) {
+                if (i > 0) jpql.append(" OR ");
+                String pAlias = "sc" + i;
+                jpql.append("LOWER(p.sportCategory) LIKE LOWER(:").append(pAlias).append(")");
+                params.put(pAlias, "%" + parts[i].trim() + "%");
+            }
+            jpql.append(")");
         }
         if (sn != null) {
-            jpql.append(" AND p.styleNo IN :snList");
-            params.put("snList", java.util.Arrays.asList(sn.split(",")));
+            String[] parts = sn.split(",");
+            jpql.append(" AND (");
+            for (int i = 0; i < parts.length; i++) {
+                if (i > 0) jpql.append(" OR ");
+                String pAlias = "sn" + i;
+                jpql.append("(LOWER(p.styleNo) LIKE LOWER(:").append(pAlias)
+                    .append(") OR LOWER(i.itemCode) LIKE LOWER(:").append(pAlias).append("))");
+                params.put(pAlias, "%" + parts[i].trim() + "%");
+            }
+            jpql.append(")");
         }
         if (ss != null) {
-            jpql.append(" AND p.sampleStage IN :ssList");
-            params.put("ssList", java.util.Arrays.asList(ss.split(",")));
+            String[] parts = ss.split(",");
+            jpql.append(" AND (");
+            for (int i = 0; i < parts.length; i++) {
+                if (i > 0) jpql.append(" OR ");
+                String pAlias = "ss" + i;
+                jpql.append("LOWER(p.sampleStage) LIKE LOWER(:").append(pAlias).append(")");
+                params.put(pAlias, "%" + parts[i].trim() + "%");
+            }
+            jpql.append(")");
         }
 
         if (col != null) {
@@ -506,6 +536,18 @@ public class ItemService {
         if ("structure".equals(field)) {
             return entityManager.createQuery("SELECT DISTINCT f.structure FROM ItemFabric f WHERE f.structure IS NOT NULL AND f.structure != ''", String.class).getResultList();
         }
+        if ("fabricName".equals(field)) {
+            return entityManager.createQuery("SELECT DISTINCT f.fabricName FROM ItemFabric f WHERE f.fabricName IS NOT NULL AND f.fabricName != ''", String.class).getResultList();
+        }
+        if ("composition".equals(field)) {
+            return entityManager.createQuery("SELECT DISTINCT f.composition FROM ItemFabric f WHERE f.composition IS NOT NULL AND f.composition != ''", String.class).getResultList();
+        }
+        if ("function".equals(field)) {
+            return entityManager.createQuery("SELECT DISTINCT f.function FROM ItemFabric f WHERE f.function IS NOT NULL AND f.function != ''", String.class).getResultList();
+        }
+        if ("technology".equals(field)) {
+            return entityManager.createQuery("SELECT DISTINCT f.technology FROM ItemFabric f WHERE f.technology IS NOT NULL AND f.technology != ''", String.class).getResultList();
+        }
 
         // Common Item fields
         if ("currency".equals(field)) {
@@ -576,18 +618,35 @@ public class ItemService {
     }
 
     private void saveExtensions(Item item, ItemDto dto) {
-        if (dto.getFabric() != null) {
+        if (dto.getFabric() != null || dto.getHasSy() != null) {
             ItemFabric f = fabricRepo.findByItemId(item.getId()).orElse(ItemFabric.builder().item(item).build());
-            f.setStructure(dto.getFabric().getStructure());
-            f.setFabricName(dto.getFabric().getFabricName());
-            f.setComposition(dto.getFabric().getComposition());
-            f.setCompositionDetail(dto.getFabric().getCompositionDetail());
-            f.setFunction(dto.getFabric().getFunction());
-            f.setTechnology(dto.getFabric().getTechnology());
-            f.setWeightGsm(dto.getFabric().getWeightGsm());
-            f.setCuttableWidth(dto.getFabric().getCuttableWidth());
-            f.setColorName(dto.getFabric().getColorName());
+            if (dto.getFabric() != null) {
+                f.setStructure(dto.getFabric().getStructure());
+                f.setFabricName(dto.getFabric().getFabricName());
+                f.setComposition(dto.getFabric().getComposition());
+                f.setCompositionDetail(dto.getFabric().getCompositionDetail());
+                f.setFunction(dto.getFabric().getFunction());
+                f.setTechnology(dto.getFabric().getTechnology());
+                f.setWeightGsm(dto.getFabric().getWeightGsm());
+                f.setCuttableWidth(dto.getFabric().getCuttableWidth());
+                f.setColorName(dto.getFabric().getColorName());
+                if (dto.getFabric().getHasSy() != null) {
+                    f.setHasSy(dto.getFabric().getHasSy());
+                }
+            }
+            if (dto.getHasSy() != null) {
+                f.setHasSy(dto.getHasSy());
+            }
             fabricRepo.save(f);
+        }
+
+        if ("FABRIC".equalsIgnoreCase(item.getItemType())) {
+            Boolean hasSyVal = (dto.getFabric() != null && dto.getFabric().getHasSy() != null)
+                    ? dto.getFabric().getHasSy()
+                    : dto.getHasSy();
+            if (hasSyVal != null) {
+                syncYardageChildItem(item, hasSyVal);
+            }
         }
         if (dto.getAccessory() != null) {
             ItemAccessory a = accessoryRepo.findById(item.getId()).orElse(ItemAccessory.builder().item(item).build());
@@ -631,6 +690,88 @@ public class ItemService {
             c.setCategory(dto.getCatalog().getCategory());
             c.setDescription(dto.getCatalog().getDescription());
             catalogRepo.save(c);
+        }
+    }
+
+    private void syncYardageChildItem(Item fabricItem, Boolean hasSy) {
+        if (fabricItem == null || !"FABRIC".equalsIgnoreCase(fabricItem.getItemType())) {
+            return;
+        }
+
+        List<Item> children = itemRepo.findByParentIdAndIsDeletedFalse(fabricItem.getId());
+        List<Item> yardageChildren = children.stream()
+                .filter(c -> "YARDAGE".equalsIgnoreCase(c.getItemType()))
+                .collect(Collectors.toList());
+
+        boolean shouldHaveSy = Boolean.TRUE.equals(hasSy);
+
+        if (shouldHaveSy) {
+            ItemFabric fab = fabricRepo.findByItemId(fabricItem.getId()).orElse(null);
+            String colorVal = (fab != null && fab.getColorName() != null && !fab.getColorName().trim().isEmpty())
+                    ? fab.getColorName()
+                    : fabricItem.getCategory();
+
+            String fabricNameVal = (fab != null && fab.getFabricName() != null && !fab.getFabricName().trim().isEmpty())
+                    ? fab.getFabricName()
+                    : (fabricItem.getName() != null && !fabricItem.getName().trim().isEmpty() ? fabricItem.getName() : fabricItem.getItemCode());
+
+            String yardageCode = (fabricItem.getItemCode() != null && !fabricItem.getItemCode().trim().isEmpty())
+                    ? fabricItem.getItemCode()
+                    : "SY-" + fabricItem.getId();
+
+            if (yardageChildren.isEmpty()) {
+                Item yardageItem = Item.builder()
+                        .masterItem(fabricItem.getMasterItem())
+                        .itemType("YARDAGE")
+                        .parentId(fabricItem.getId())
+                        .itemCode(yardageCode)
+                        .name(fabricNameVal)
+                        .description(fabricItem.getDescription())
+                        .category(colorVal)
+                        .supplierName(fabricItem.getSupplierName())
+                        .origin(fabricItem.getOrigin())
+                        .price(fabricItem.getPrice())
+                        .currency(fabricItem.getCurrency() != null ? fabricItem.getCurrency() : "USD")
+                        .priceUnit(fabricItem.getPriceUnit())
+                        .moqMcq(fabricItem.getMoqMcq())
+                        .moqMcqUnit(fabricItem.getMoqMcqUnit())
+                        .leadTime(fabricItem.getLeadTime())
+                        .surchargeStr(fabricItem.getSurchargeStr())
+                        .leadtimeWithGreige(fabricItem.getLeadtimeWithGreige())
+                        .leadtimeWithoutGreige(fabricItem.getLeadtimeWithoutGreige())
+                        .customer(fabricItem.getCustomer())
+                        .priceHistory(fabricItem.getPriceHistory())
+                        .quantity(BigDecimal.ZERO)
+                        .quantityUnit("yds")
+                        .location(fabricItem.getLocation())
+                        .mainImage(fabricItem.getMainImage())
+                        .stickerImage(fabricItem.getStickerImage())
+                        .holder(fabricItem.getHolder())
+                        .remark(fabricItem.getRemark())
+                        .isDeleted(false)
+                        .build();
+
+                itemRepo.save(yardageItem);
+                logger.info("Auto-created child YARDAGE item id={} for fabric id={}", yardageItem.getId(), fabricItem.getId());
+            } else {
+                for (Item yItem : yardageChildren) {
+                    yItem.setItemCode(yardageCode);
+                    yItem.setName(fabricNameVal);
+                    yItem.setCategory(colorVal);
+                    yItem.setSupplierName(fabricItem.getSupplierName());
+                    yItem.setOrigin(fabricItem.getOrigin());
+                    yItem.setLocation(fabricItem.getLocation());
+                    yItem.setMainImage(fabricItem.getMainImage());
+                    yItem.setQuantityUnit("yds");
+                    itemRepo.save(yItem);
+                }
+            }
+        } else {
+            for (Item yItem : yardageChildren) {
+                yItem.setIsDeleted(true);
+                itemRepo.save(yItem);
+                logger.info("Soft-deleted child YARDAGE item id={} because hasSy=false", yItem.getId());
+            }
         }
     }
 
@@ -691,6 +832,7 @@ public class ItemService {
             fd.setColorName(f.getColorName());
             fd.setHasSy(f.getHasSy());
             dto.setFabric(fd);
+            dto.setHasSy(f.getHasSy());
         });
 
         accessoryRepo.findById(item.getId()).ifPresent(a -> {
@@ -788,6 +930,10 @@ public class ItemService {
     @Transactional(readOnly = true)
     public boolean checkDuplicateCode(String itemCode, String itemType, Long excludeId) {
         if (itemCode == null || itemCode.trim().isEmpty()) {
+            return false;
+        }
+        if ("PRODUCT".equalsIgnoreCase(itemType)) {
+            // Allow duplicate itemCode / styleNo for PRODUCT/Garment items
             return false;
         }
         if (excludeId != null) {

@@ -24,48 +24,62 @@ public class UpdateLocationService {
     private NamedParameterJdbcTemplate namedParameterJdbcTemplate;
 
     public Map<String, Object> getShelfHierarchy(String factoryCode, String poNo) {
-        String sqlCells = "Declare @FacId int set @FacId = (select top 1 FacId from InlineWHComMgnt where FacCode = ?) \n" +
-                     "select a.ShNm,b.ShLevl,c.ShSeq,c.DmW,c.DmH,c.MgnL,c.MgnT,c.ShSeqId from \n" +
-                     "(select* from InlineWHLocSh1Nm where SectionId= '3' and FacId = @FacId) a \n" +
-                     "left join InlineWHLocSh2Levl b on a.ShId = b.ShId \n" +
-                     "left join InlineWHLocSh3Seq c on b.ShLevlId = c.ShLevelId";
-                     
-        List<Map<String, Object>> mapCells = jdbcTemplate.queryForList(sqlCells, factoryCode);
-        
+        List<Map<String, Object>> mapCells = new ArrayList<>();
+        List<Map<String, Object>> mapLabels = new ArrayList<>();
+        Map<String, Integer> countsMap = new HashMap<>();
+
+        jdbcTemplate.execute((Connection con) -> {
+            try (CallableStatement cs = con.prepareCall("{call sp_FGS_GetShelfHierarchy(?, ?)}")) {
+                cs.setString(1, factoryCode);
+                if (poNo != null && !poNo.trim().isEmpty()) {
+                    cs.setString(2, poNo.trim());
+                } else {
+                    cs.setNull(2, Types.NVARCHAR);
+                }
+
+                boolean hasResults = cs.execute();
+                int tableIndex = 0;
+                while (true) {
+                    if (hasResults) {
+                        try (ResultSet rs = cs.getResultSet()) {
+                            ResultSetMetaData meta = rs.getMetaData();
+                            int colCount = meta.getColumnCount();
+                            if (tableIndex == 0) {
+                                mapCells.addAll(resultSetToList(rs, meta, colCount));
+                            } else if (tableIndex == 1) {
+                                while (rs.next()) {
+                                    String loc = rs.getString("CTNLocation");
+                                    int cnt = rs.getInt("cartonCount");
+                                    if (loc != null) {
+                                        countsMap.put(loc.trim().toUpperCase(), cnt);
+                                    }
+                                }
+                            } else if (tableIndex == 2) {
+                                mapLabels.addAll(resultSetToList(rs, meta, colCount));
+                            }
+                        }
+                        tableIndex++;
+                    }
+                    hasResults = cs.getMoreResults();
+                    if (!hasResults && cs.getUpdateCount() == -1) break;
+                }
+            }
+            return null;
+        });
+
         Set<String> zones = new TreeSet<>();
         Set<String> levels = new TreeSet<>();
         Set<String> seqs = new TreeSet<>();
-        
-        // --- Tích hợp Dữ liệu Đếm Thùng cho Bản Đồ ---
-        String sqlCounts = "SELECT LTRIM(RTRIM(CTNLocation)) as CTNLocation, COUNT(*) as cartonCount FROM DtradeProduction.dbo.InlineFGsWHCTNMaster WITH (NOLOCK) " +
-                           "WHERE Factory = ? AND ShipStatus IS NULL AND ReScan IS NULL AND CTNLocation IS NOT NULL " +
-                           "AND SysCreateDate >= DATEADD(year, -1, GETDATE()) ";
-        List<Map<String, Object>> countList;
-        if (poNo != null && !poNo.trim().isEmpty()) {
-            sqlCounts += "AND PONo LIKE ? GROUP BY LTRIM(RTRIM(CTNLocation))";
-            countList = jdbcTemplate.queryForList(sqlCounts, factoryCode, "%" + poNo.trim() + "%");
-        } else {
-            sqlCounts += "GROUP BY LTRIM(RTRIM(CTNLocation))";
-            countList = jdbcTemplate.queryForList(sqlCounts, factoryCode);
-        }
-        Map<String, Integer> countsMap = new HashMap<>();
-        for (Map<String, Object> c : countList) {
-            String loc = (String) c.get("CTNLocation");
-            Number cnt = (Number) c.get("cartonCount");
-            if (loc != null && cnt != null) {
-                countsMap.put(loc.trim().toUpperCase(), cnt.intValue());
-            }
-        }
-        
+
         for (Map<String, Object> row : mapCells) {
             Object shNm = row.get("ShNm");
             Object shLevl = row.get("ShLevl");
             Object shSeq = row.get("ShSeq");
-            
+
             if (shNm != null) zones.add(shNm.toString().trim());
             if (shLevl != null) levels.add(shLevl.toString().trim());
             if (shSeq != null) seqs.add(shSeq.toString().trim());
-            
+
             if (shNm != null && shLevl != null && shSeq != null) {
                 String fullLoc = shNm.toString().trim() + "." + shLevl.toString().trim() + "." + shSeq.toString().trim();
                 row.put("cartonCount", countsMap.getOrDefault(fullLoc.toUpperCase(), 0));
@@ -73,16 +87,12 @@ public class UpdateLocationService {
                 row.put("cartonCount", 0);
             }
         }
-        
+
         List<String> sortedSeqs = new ArrayList<>(seqs);
-        sortedSeqs.sort((a,b) -> {
+        sortedSeqs.sort((a, b) -> {
             try { return Integer.compare(Integer.parseInt(a), Integer.parseInt(b)); }
             catch(Exception e) { return a.compareTo(b); }
         });
-        
-        String sqlLabels = "Declare @FacId int set @FacId = (select top 1 FacId from InlineWHComMgnt where FacCode = ?) \n" +
-                           "select distinct ShNm, MgnL, MgnT, MTextColor, MTextSize from InlineWHLocSh1Nm where SectionId= '3' and FacId = @FacId";
-        List<Map<String, Object>> mapLabels = jdbcTemplate.queryForList(sqlLabels, factoryCode);
 
         Map<String, Object> result = new HashMap<>();
         result.put("zones", new ArrayList<>(zones));
@@ -90,25 +100,23 @@ public class UpdateLocationService {
         result.put("seqs", sortedSeqs);
         result.put("mapCells", mapCells);
         result.put("mapLabels", mapLabels);
-        
+
         return result;
     }
 
     public List<Map<String, Object>> getCartonsByLocation(String location, String factoryCode) {
-        String sql = "SELECT CTNBarCode as barcode, PONo as po, CTNNo as ctnNo, CTNSeriNo as seriNo, CONVERT(varchar, SysCreateDate, 120) as scanDate " +
-                     "FROM DtradeProduction.dbo.InlineFGsWHCTNMaster WITH (NOLOCK) " +
-                     "WHERE ShipStatus IS NULL AND ReScan IS NULL AND LTRIM(RTRIM(CTNLocation)) = LTRIM(RTRIM(?)) AND Factory = ? " +
-                     "AND SysCreateDate >= DATEADD(year, -1, GETDATE()) " +
-                     "ORDER BY CTNSeriNo ASC";
-        return jdbcTemplate.queryForList(sql, location, factoryCode);
+        return jdbcTemplate.execute((Connection con) -> {
+            try (CallableStatement cs = con.prepareCall("{call sp_FGS_GetCartonsByLocation(?, ?)}")) {
+                cs.setString(1, location);
+                cs.setString(2, factoryCode);
+                try (ResultSet rs = cs.executeQuery()) {
+                    ResultSetMetaData meta = rs.getMetaData();
+                    return resultSetToList(rs, meta, meta.getColumnCount());
+                }
+            }
+        });
     }
 
-    /**
-     * Scan a carton barcode by calling the stored procedure InlineFGsWHScanCTN.
-     * Returns 5 result sets matching the Xamarin flow:
-     *   [0] carton info, [1] PkList, [2] current locations, [3] insert status, [4] final inspection
-     * Falls back to simple SELECT if SP is unavailable.
-     */
     public ScanCartonResponse scanCartonForLocation(String barcode, String username, String factory) {
         ScanCartonResponse response = new ScanCartonResponse();
         response.setId(UUID.randomUUID().toString());
@@ -120,143 +128,7 @@ public class UpdateLocationService {
                 r.setId(UUID.randomUUID().toString());
                 r.setCtnBarCode(barcode);
 
-                String rawSql = "SET NOCOUNT ON;\n" +
-                        "BEGIN\n" +
-                        "    DECLARE @CTNBarCode nvarchar(255) = ?;\n" +
-                        "    DECLARE @CreatedBy nvarchar(50) = ?;\n" +
-                        "    DECLARE @Fac nvarchar(50) = ?;\n" +
-                        "    DECLARE @CTNSeriNo nvarchar(30),@CTNNo nvarchar(10),@PONo nvarchar(30),@PlanRefNo nvarchar(20);\n" +
-                        "    SET @CTNSeriNo = substring(@CTNBarCode,11,9);\n" +
-                        "\n" +
-                        "    -- ====== CHỐNG THẮT CỔ CHAI: Tránh khóa bảng (table lock) bằng lệnh DELETE nếu không cần thiết ======\n" +
-                        "    DECLARE @TrashPONo nvarchar(30) = (SELECT TOP 1 PONo FROM DtradeProduction.dbo.InlineFGsWHPkList WITH (NOLOCK) WHERE CTNSeriNo = @CTNSeriNo AND PONo LIKE '4%' AND PONo NOT LIKE '45%');\n" +
-                        "    IF @TrashPONo IS NOT NULL\n" +
-                        "    BEGIN\n" +
-                        "        DELETE FROM DtradeProduction.dbo.InlineFGsWHPkList WHERE PONo = @TrashPONo;\n" +
-                        "        DELETE FROM DtradeProduction.dbo.InlineFGsWHCTNMaster WHERE PONo = @TrashPONo;\n" +
-                        "    END\n" +
-                        "\n" +
-                        "    -- ====== Bỏ 1 bảng #temp, Gán lấy giá trị trực tiếp ======\n" +
-                        "    SELECT TOP 1 @PONo = PONo, @PlanRefNo = PlanRefNo, @CTNNo = CTNNo\n" +
-                        "    FROM DtradeProduction.dbo.InlineFGsWHPkList WITH (NOLOCK)\n" +
-                        "    WHERE CTNSeriNo = @CTNSeriNo;\n" +
-                        "\n" +
-                        "    -- Giữ bảng #PkList vì tái sử dụng group nhiều lần\n" +
-                        "    select PlanRefNo,PONo,CTNNo,CTNSeriNo,sum(PackedQty) PackedQty,InsPickCTN\n" +
-                        "    into #PkList\n" +
-                        "    from DtradeProduction.dbo.InlineFGsWHPkList WITH (NOLOCK)\n" +
-                        "    where PlanRefNo = @PlanRefNo and PONo = @PONo\n" +
-                        "    group by PlanRefNo,PONo,CTNNo,CTNSeriNo,InsPickCTN;\n" +
-                        "\n" +
-                        "    -- ====== Bỏ bảng #temp1, Join luôn vào bảng đích ======\n" +
-                        "    select b.PONo,b.CTNBarCode,b.CTNNo,b.CTNSeriNo,b.CTNLocation,b.ShipStatus,b.CTNGetInspt,b.RecNo\n" +
-                        "    into #PkList_IN\n" +
-                        "    from #PkList a\n" +
-                        "    inner join DtradeProduction.dbo.InlineFGsWHCTNMaster b WITH (NOLOCK)\n" +
-                        "    on a.CTNSeriNo = b.CTNSeriNo\n" +
-                        "    where b.PONo = @PONo and b.ShipStatus is null and b.ReScan is null;\n" +
-                        "\n" +
-                        "    /* Result 0: Carton info */\n" +
-                        "    select a.PONo, a.CTNNo, a.CTNSeriNo, sum(a.PackedQty) PackedQty, a.PlanRefNo,\n" +
-                        "           (select top 1 CTNLocation from #PkList_IN where CTNBarCode = @CTNBarCode order by RecNo desc) as CTNLocation,\n" +
-                        "           coalesce((select top 1 Factory from DtradeProduction.dbo.InlineFGsWHCTNMaster WITH (NOLOCK) where CTNSeriNo = a.CTNSeriNo and ReScan is null order by RecNo desc), @Fac) as Factory\n" +
-                        "    from #PkList a\n" +
-                        "    where a.CTNSeriNo = @CTNSeriNo\n" +
-                        "    group by a.PONo, a.CTNNo, a.CTNSeriNo, a.PlanRefNo;\n" +
-                        "\n" +
-                        "    /* Result 1: PkList summary ( ====== Đã Bỏ bảng #Planload ====== ) */\n" +
-                        "    select a.LogNo, a.PONo, a.OrderQty, a.SchExFactory, a.InvNo, a.CTNQty, b.InCTNQty, CONVERT(decimal(10,2),coalesce(b.InCTNQty,0) *100/ nullif(a.CTNQty,0)) PerClose\n" +
-                        "    from DtradeProduction.dbo.InlineFGPlanLoad a WITH (NOLOCK)\n" +
-                        "    left join\n" +
-                        "    (select PONo,count(CTNSeriNo) InCTNQty\n" +
-                        "    from\n" +
-                        "    (select a.PONo,b.CTNSeriNo\n" +
-                        "    from\n" +
-                        "    (select PlanRefNo,PONo,CTNSeriNo,InsPickCTN\n" +
-                        "    from #PkList\n" +
-                        "    group by PlanRefNo,PONo,CTNSeriNo,InsPickCTN) a\n" +
-                        "    left join\n" +
-                        "    (select PONo,CTNSeriNo\n" +
-                        "    from #PkList_IN) b\n" +
-                        "    on a.PONo = b.PONo and a.CTNSeriNo = b.CTNSeriNo) x\n" +
-                        "    group by PONo) b\n" +
-                        "    on a.PONo = b.PONo\n" +
-                        "    where a.LogNo = @PlanRefNo and a.PONo = @PONo and a.Comment2 in ('New', 'Rev');\n" +
-                        "\n" +
-                        "    /* Result 2: Current Location */\n" +
-                        "    select CTNLocation,count(CTNLocation) CTNQty\n" +
-                        "    from DtradeProduction.dbo.InlineFGsWHCTNMaster WITH (NOLOCK)\n" +
-                        "    where CTNLocation in (select distinct CTNLocation from #PkList_IN) and ShipStatus is null and ReScan is null and CTNLocation is not null\n" +
-                        "    group by CTNLocation;\n" +
-                        "\n" +
-                        "    declare @exists nvarchar(255) = (select top 1 CTNBarCode\n" +
-                        "    from #PkList_IN\n" +
-                        "    where CTNBarCode = @CTNBarCode and (coalesce(ShipStatus,'') not in ('del','Rv') or ShipStatus = '2Ln') \n" +
-                        "    order by RecNo desc);\n" +
-                        "\n" +
-                        "    /* Result 3: Insert status ( ====== Bỏ Execute SP SQL động, Insert trực tiếp ====== ) */\n" +
-                        "    if(@exists is null)\n" +
-                        "        begin\n" +
-                        "            insert into DtradeProduction.dbo.InlineFGsWHCTNMaster(PONo,CTNBarCode,CTNNo,CTNSeriNo,PackedQty,CreatedBy,SysCreateDate,ShipStatus,Factory) \n" +
-                        "            select distinct PONo,@CTNBarCode,CTNNo,CTNSeriNo,PackedQty,@CreatedBy,getdate(),null,@Fac \n" +
-                        "            from #PkList where CTNSeriNo = @CTNSeriNo;\n" +
-                        "            select 'Insert' Insrt;\n" +
-                        "        end\n" +
-                        "    else \n" +
-                        "        begin\n" +
-                        "            select 'NonInsert' Insrt;\n" +
-                        "        end\n" +
-                        "\n" +
-                        "    /* Result 4: Final inspection */\n" +
-                        "    declare @pickctn nvarchar(1) = (select top 1 InsPickCTN\n" +
-                        "    from #PkList\n" +
-                        "    where PONo = @PONo and CTNSeriNo = @CTNSeriNo);\n" +
-                        "    select @pickctn as InsPickCTN;\n" +
-                        "\n" +
-                        "    if(@pickctn is not null)\n" +
-                        "        begin\n" +
-                        "            update top (1) DtradeProduction.dbo.InlineFGsWHCTNMaster set CTNGetInspt = '*' where CTNBarCode = @CTNBarCode;\n" +
-                        "        end\n" +
-                        "\n" +
-                        "    /* Ignored 6th result ( ====== Bỏ bảng #tbCancel ====== ) */\n" +
-                        "    declare @CancelRow int = (select top 1 RecNo from DtradeProduction.dbo.InlineFGsWHCancelOrd WITH (NOLOCK) where LotRefNo = @PlanRefNo);\n" +
-                        "    select @CancelRow as RecNo;\n" +
-                        "\n" +
-                        "    if(@CancelRow is not null)\n" +
-                        "        begin\n" +
-                        "            update DtradeProduction.dbo.InlineFGsWHCTNMaster set ShipStatus = '1' where CTNBarCode = @CTNBarCode;\n" +
-                        "        end\n" +
-                        "\n" +
-                        "    /* ====== Bỏ bảng #TempHisFinal ======\n" +
-                        "       Bảng này chiếm cực nhiều tài nguyên và lock db, chuyển sang query lấy giá trị ngay lập tức */\n" +
-                        "    declare @HisRecNo int, @StrCTNList nvarchar(max);\n" +
-                        "    select top 1 @HisRecNo = RecNo, @StrCTNList = GetCTN \n" +
-                        "    from DtradeProduction.dbo.InlineFGsWHFinInsHis WITH (NOLOCK)\n" +
-                        "    where PONo = @PONo and PkListRef = @PlanRefNo\n" +
-                        "    order by RecNo desc;\n" +
-                        "\n" +
-                        "    if(@HisRecNo is not null)\n" +
-                        "        begin\n" +
-                        "            /* Bao bọc hàm coalesce bắt lỗi rỗng NULL */\n" +
-                        "            IF CHARINDEX(@CTNNo + ',', coalesce(@StrCTNList,'')) = 0\n" +
-                        "                BEGIN\n" +
-                        "                    update top (1) DtradeProduction.dbo.InlineFGsWHFinInsHis set GetCTN = coalesce(GetCTN,'') + @CTNNo + ',' where RecNo=@HisRecNo;\n" +
-                        "                END\n" +
-                        "\n" +
-                        "            declare @Pick int = (select count(InsPickCTN) from #PkList);\n" +
-                        "            declare @Get int = (select count(CTNGetInspt) from #PkList_IN);\n" +
-                        "\n" +
-                        "            if @Pick > @Get\n" +
-                        "               update top (1)  DtradeProduction.dbo.InlineFGsWHFinInsHis set MisCTN = 'M' where RecNo=@HisRecNo;\n" +
-                        "            else\n" +
-                        "               update top (1) DtradeProduction.dbo.InlineFGsWHFinInsHis set MisCTN = '*' where RecNo=@HisRecNo;\n" +
-                        "        end\n" +
-                        "\n" +
-                        "    IF OBJECT_ID('tempdb..#PkList') IS NOT NULL DROP TABLE #PkList;\n" +
-                        "    IF OBJECT_ID('tempdb..#PkList_IN') IS NOT NULL DROP TABLE #PkList_IN;\n" +
-                        "END";
-                        
-                try (PreparedStatement cs = con.prepareStatement(rawSql)) {
+                try (CallableStatement cs = con.prepareCall("{call sp_FGS_ScanCarton(?, ?, ?)}")) {
                     cs.setString(1, barcode);
                     cs.setString(2, username != null ? username : "API_USER");
                     cs.setString(3, factory != null ? factory : "");
@@ -271,7 +143,7 @@ public class UpdateLocationService {
                                 int colCount = meta.getColumnCount();
 
                                 switch (tableIndex) {
-                                    case 0: // Carton info: PONo, CTNNo, CTNSeriNo, PackedQty, PlanRefNo
+                                    case 0:
                                         if (rs.next()) {
                                             r.setPoNo(rs.getString(1));
                                             r.setCtnNo(rs.getString(2));
@@ -282,18 +154,18 @@ public class UpdateLocationService {
                                             if (colCount >= 7) r.setFactory(rs.getString(7));
                                         }
                                         break;
-                                    case 1: // PkList summary
+                                    case 1:
                                         r.setPkListItems(resultSetToList(rs, meta, colCount));
                                         break;
-                                    case 2: // Current locations
+                                    case 2:
                                         r.setCurLocationItems(resultSetToList(rs, meta, colCount));
                                         break;
-                                    case 3: // Insert status
+                                    case 3:
                                         if (rs.next()) {
                                             r.setNewInsert("Insert".equals(rs.getString(1)));
                                         }
                                         break;
-                                    case 4: // Final inspection
+                                    case 4:
                                         if (rs.next()) {
                                             String val = rs.getString(1);
                                             r.setFinalInspection("*".equals(val != null ? val.trim() : ""));
@@ -316,14 +188,10 @@ public class UpdateLocationService {
             logger.info("SP scan OK for barcode={}, PO={}", barcode, response.getPoNo());
 
         } catch (Exception e) {
-            logger.warn("SP InlineFGsWHScanCTN raw executing failed, falling back to simple query: {}", e.getMessage());
-            // Fallback: simple SELECT
+            logger.warn("SP scanCartonForLocation failed, falling back to simple query: {}", e.getMessage());
             response = scanCartonFallback(barcode);
         }
 
-        // ==========================================
-        // BULLETPROOF: Explicitly get the exact Location 
-        // ==========================================
         try {
             String locSql = "SELECT TOP 1 CTNLocation FROM DtradeProduction.dbo.InlineFGsWHCTNMaster WITH(NOLOCK) " +
                             "WHERE CTNBarCode = ? AND CTNLocation IS NOT NULL " +
@@ -341,7 +209,6 @@ public class UpdateLocationService {
         return response;
     }
 
-    /** Fallback scan using simple SELECT when SP is unavailable */
     private ScanCartonResponse scanCartonFallback(String barcode) {
         String sql = "SELECT TOP 1 PONo, CTNNo, CTNSeriNo, PackedQty, CTNBarCode, Factory " +
                      "FROM dbo.InlineFGsWHCTNMaster WITH(NOLOCK) " +
@@ -357,7 +224,6 @@ public class UpdateLocationService {
             r.setPackedQty(rs.getString("PackedQty"));
             r.setCtnBarCode(rs.getString("CTNBarCode"));
             
-            // Avoid missing column crash if older DB version without Factory
             try { r.setFactory(rs.getString("Factory")); } catch(Exception ignored) {}
 
             r.setPkListItems(Collections.emptyList());
@@ -371,7 +237,6 @@ public class UpdateLocationService {
         return results.get(0);
     }
 
-    /** Helper: convert a ResultSet into List<Map<String,Object>> */
     private List<Map<String, Object>> resultSetToList(ResultSet rs, ResultSetMetaData meta, int colCount) throws SQLException {
         List<Map<String, Object>> list = new ArrayList<>();
         while (rs.next()) {
@@ -384,29 +249,25 @@ public class UpdateLocationService {
         return list;
     }
 
-    /**
-     * Batch save locations - each carton has its own shelf + pallet.
-     * Mirrors Xamarin btOKSave: UPDATE InlineFGsWHCTNMaster SET CTNLocation, PalletNm per barcode.
-     */
     public int saveLocationsBatch(List<UpdateLocationBatchRequest.Item> items) {
         if (items == null || items.isEmpty()) {
             throw new IllegalArgumentException("No items to update");
         }
 
-        String sql = "UPDATE dbo.InlineFGsWHCTNMaster SET CTNLocation = ?, PalletNm = ?, Factory = ? WHERE CTNBarCode = ?";
+        String sql = "EXEC sp_FGS_UpdateCartonLocation ?, ?, ?, ?";
         
         int[][] updateCounts = jdbcTemplate.batchUpdate(sql, items, 100,
             (PreparedStatement ps, UpdateLocationBatchRequest.Item item) -> {
-                ps.setString(1, item.getLocationCode());
-                ps.setString(2, item.getPalletNm());
-                ps.setString(3, item.getFactory() != null ? item.getFactory() : "");
-                ps.setString(4, item.getBarCode());
+                ps.setString(1, item.getBarCode());
+                ps.setString(2, item.getLocationCode());
+                ps.setString(3, item.getPalletNm());
+                ps.setString(4, item.getFactory() != null ? item.getFactory() : "");
             });
 
         int totalUpdated = 0;
         for (int[] counts : updateCounts) {
             for (int count : counts) {
-                if (count > 0) totalUpdated += count;
+                if (count > 0 || count == -1) totalUpdated++; 
             }
         }
 
@@ -414,24 +275,10 @@ public class UpdateLocationService {
         return totalUpdated;
     }
 
-    /**
-     * TradeLine: update ShipStatus + insert into InlineFGsWHTrade2Ln.
-     * Mirrors Xamarin TradeLine() method.
-     */
     public void tradeLine(List<String> barcodes, String tradeMode) {
         if (barcodes == null || barcodes.isEmpty()) return;
 
-        MapSqlParameterSource params = new MapSqlParameterSource();
-        params.addValue("barcodes", barcodes);
-        params.addValue("tradeMode", tradeMode);
-
-        String updateSql = "UPDATE dbo.InlineFGsWHCTNMaster SET ShipStatus = :tradeMode WHERE CTNBarCode IN (:barcodes)";
-        namedParameterJdbcTemplate.update(updateSql, params);
-
-        String insertSql = "INSERT INTO dbo.InlineFGsWHTrade2Ln (PONo, CTNBarCode, TradeMode, SysCreateDate, CreatedBy) " +
-                           "SELECT PONo, CTNBarCode, :tradeMode, GETDATE(), 'API_USER' " +
-                           "FROM dbo.InlineFGsWHCTNMaster WHERE CTNBarCode IN (:barcodes)";
-        namedParameterJdbcTemplate.update(insertSql, params);
+        jdbcTemplate.update("EXEC sp_FGS_TradeLine ?, ?", String.join(",", barcodes), tradeMode);
 
         logger.info("TradeLine mode={} for {} cartons", tradeMode, barcodes.size());
     }

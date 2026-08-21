@@ -40,6 +40,7 @@ public class ItemDto {
     private String remark;
     private Long parentId;
     private Boolean isDeleted;
+    private Boolean hasSy;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
     private UUID qrCode;

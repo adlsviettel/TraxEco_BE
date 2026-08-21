@@ -18,43 +18,13 @@ public class CartonShipService {
     private JdbcTemplate jdbcTemplate;
 
     public List<Map<String, Object>> getUnshipInfo(String facCode) {
-        String qaLock = "0";
-        try {
-            String qALockQuery = "SELECT TOP 1 QALock FROM dbo.InlineWHFacMgnt WHERE SectionId= '3' AND FacId = (SELECT TOP 1 FacId FROM dbo.InlineWHComMgnt WHERE FacCode = ?)";
-            List<Map<String, Object>> locks = jdbcTemplate.queryForList(qALockQuery, facCode);
-            if (!locks.isEmpty() && locks.get(0).get("QALock") != null) {
-                qaLock = locks.get(0).get("QALock").toString();
-            }
-        } catch (Exception e) {
-            // Ignore error
-        }
-
-        String sql;
-        if ("1".equals(qaLock)) {
-            sql = "SELECT DISTINCT b.PONo, a.CTNBarCode, b.CTNNo, b.PlanRefNo FROM " +
-                  " (SELECT DISTINCT CTNBarCode, CTNSeriNo FROM dbo.InlineFGsWHCTNMaster WHERE SysCreateDate > DATEADD(day, -270, GETDATE()) AND ShipStatus IS NULL) a " +
-                  " INNER JOIN " +
-                  " (SELECT PONo, CTNSeriNo, CTNNo, MIN(PlanRefNo) AS PlanRefNo FROM dbo.InlineFGsWHPkList WHERE SysCreateDate > DATEADD(day, -270, GETDATE()) GROUP BY PONo, CTNSeriNo, CTNNo) b " +
-                  " ON a.CTNSeriNo = b.CTNSeriNo " +
-                  " INNER JOIN " +
-                  " (SELECT PkListRef, PONo FROM dbo.InlineFGsWHFinInsHis WHERE SysCreateDate > DATEADD(day,-270,GETDATE()) AND CTNInsResult ='P') c " +
-                  " ON b.PONo = c.PONo AND b.PlanRefNo = c.PkListRef " +
-                  " WHERE b.PONo IS NOT NULL AND b.CTNNo IS NOT NULL";
-        } else {
-            sql = "SELECT DISTINCT b.PONo, a.CTNBarCode, b.CTNNo, b.PlanRefNo FROM " +
-                  " (SELECT DISTINCT CTNBarCode, CTNSeriNo FROM dbo.InlineFGsWHCTNMaster WHERE SysCreateDate > DATEADD(day, -270, GETDATE()) AND ShipStatus IS NULL) a " +
-                  " INNER JOIN " +
-                  " (SELECT PONo, CTNSeriNo, CTNNo, MIN(PlanRefNo) AS PlanRefNo FROM dbo.InlineFGsWHPkList WHERE SysCreateDate > DATEADD(day, -270, GETDATE()) GROUP BY PONo, CTNSeriNo, CTNNo) b " +
-                  " ON a.CTNSeriNo = b.CTNSeriNo " +
-                  " WHERE b.PONo IS NOT NULL AND b.CTNNo IS NOT NULL";
-        }
-
-        return jdbcTemplate.queryForList(sql);
+        String sql = "EXEC sp_FGS_GetUnshipInfo ?";
+        return jdbcTemplate.queryForList(sql, facCode);
     }
 
     public List<Map<String, Object>> getTruckTracking() {
-        String str = "SELECT PlateNo1, PlateNo2, DriverName, PhoneNo, SealNo1, SealNo2, SealNo3, ShipMarks FROM dbo.InlineFGsWHShippingTrack WHERE RecordDate = CONVERT(VARCHAR(8), GETDATE(), 112)";
-        return jdbcTemplate.queryForList(str);
+        String sql = "EXEC sp_FGS_GetTruckTracking";
+        return jdbcTemplate.queryForList(sql);
     }
 
     @Transactional
@@ -93,37 +63,15 @@ public class CartonShipService {
             }
         }
 
-        String recordDate = java.time.LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMMdd"));
         String safePlateNo = plateNo1.length() > 13 ? plateNo1.substring(0, 13) : plateNo1;
         String shipMarks = safePlateNo + strDateTime;
-
-        // Execute InlineFGsWHShpTrk_1 logic directly or call SP
-        // Since original C# calls the SP using inline sql with exec, we can do the same
-        String execShpTrk = "EXEC dbo.InlineFGsWHShpTrk_1 ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?";
-        jdbcTemplate.update(execShpTrk, plateNo1, plateNo2, sealNo1, sealNo2, sealNo3, driverName, phoneNo, username, deviceId, shipMarks, String.valueOf(number));
-
-        // Use a temporary table logic mimicking C# or just simple dynamic SQL
-        // The original C# creates a real table named 'A' + strDateTime, bulk copies, runs SP and drops.
         String tableName = "A" + strDateTime;
-        jdbcTemplate.execute("CREATE TABLE " + tableName + " (CTNBarCode NVARCHAR(50))");
-        
-        try {
-            // Insert barcodes manually
-            String insertSql = "INSERT INTO " + tableName + " (CTNBarCode) VALUES (?)";
-            List<Object[]> batchArgs = new ArrayList<>();
-            for (String b : barcodes) {
-                batchArgs.add(new Object[]{b});
-            }
-            jdbcTemplate.batchUpdate(insertSql, batchArgs);
+        String barcodesCsv = String.join(",", barcodes);
 
-            // Execute InlineFGsWHShUpdate
-            String execShUpdate = "EXEC dbo.InlineFGsWHShUpdate @TableName=?, @ShipMarks=?";
-            jdbcTemplate.update(execShUpdate, tableName, shipMarks);
-            
-        } finally {
-            try {
-                jdbcTemplate.execute("DROP TABLE " + tableName);
-            } catch (Exception ignored) {}
-        }
+        String execConfirm = "EXEC dbo.sp_FGS_ConfirmShip_V2 ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?";
+        jdbcTemplate.update(execConfirm, 
+            plateNo1, plateNo2, driverName, phoneNo, 
+            sealNo1, sealNo2, sealNo3, username, deviceId, 
+            shipMarks, number, barcodesCsv, tableName);
     }
 }

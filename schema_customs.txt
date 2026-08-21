@@ -1,0 +1,56 @@
+Id
+ImportDate
+STT
+Số TK
+Ngày ĐK
+Mã loại hình
+Mã địa điểm đích
+Tên địa điểm đích cho vận chuyển bảo thuế
+Địa điểm dỡ hàng
+Mã hiệu PTVC
+Ngày khởi hành vận chuyển
+Ký hiệu và số hiệu bao bì
+Tỷ giá thanh toán
+Đơn vị tiền tệ
+Số lượng kiện
+Mã ĐVT kiện
+Trọng lượng
+Mã ĐVT trọng lượng
+Số quản lý nội bộ
+Điều kiện giá hóa đơn
+Ghi chú
+STT hàng
+Mã NPL/SP
+Mã HS
+Tên hàng
+Xuất xứ
+Đơn giá
+Đơn giá tính thuế
+Tổng số lượng
+Đơn vị tính
+Tổng số lượng_1
+Đơn vị tính_1
+Trị giá NT
+Tổng trị giá
+Mã biểu thuế
+Thuế suất XNK
+Tiền thuế XNK
+Số tiền miễn thuế XNK
+Thuế suất TV
+Tiền thuế TV
+Thuế suất PB
+Tiền thuế PB
+Thuế suất TTĐB
+Tiền thuế TTĐB
+Thuế suất BVMT
+Tiền thuế MT
+Thuế suất VA
+Tiền thuế VAT
+Tổng tiền thuế
+Mã doanh nghiệp
+Tên doanh nghiệp
+Tên đối tác
+Số hóa đơn
+Ngày hóa đơn
+Số hợp đồng
+Ngày hợp đồng

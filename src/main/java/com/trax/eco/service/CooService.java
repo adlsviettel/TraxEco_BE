@@ -391,7 +391,7 @@ public class CooService {
                 "ISNULL(NULLIF(COALESCE(c_exact.[Xuất xứ], c_fallback.[Xuất xứ]), ''), erp.[Country/region]) as computedCountryRegion, " +
                 "CASE WHEN COALESCE(c_exact.[Số TK], c_fallback.[Số TK]) IS NULL THEN 'Missing Declaration' ELSE NULL END as computedMissing, " +
                 "CAST(CASE WHEN m.[Material Code] IS NOT NULL THEN 1 ELSE 0 END AS BIT) as isMainFabric " +
-                "FROM OPENQUERY([192.168.70.115], '" + openQuery + "') erp " +
+                "FROM OPENQUERY([192.168.70.115_tsiiplan], '" + openQuery + "') erp " +
                 "OUTER APPLY (SELECT TOP 1 [Xuất xứ], [Số TK] FROM COO_CustomsData WHERE erp.[Declaration number] <> '' AND [Số TK] = erp.[Declaration number] COLLATE SQL_Latin1_General_CP1_CI_AS) c_exact " +
                 "OUTER APPLY (SELECT TOP 1 [Xuất xứ], [Số TK] FROM COO_CustomsData WHERE NULLIF(erp.[Declaration number], '') IS NULL AND c_exact.[Số TK] IS NULL AND ([Số hóa đơn] = erp.INVENTSERIALID COLLATE SQL_Latin1_General_CP1_CI_AS OR [Số hợp đồng] = erp.INVENTSERIALID COLLATE SQL_Latin1_General_CP1_CI_AS OR [Số hóa đơn] = erp.INVENTBATCHID COLLATE SQL_Latin1_General_CP1_CI_AS OR [Số hợp đồng] = erp.INVENTBATCHID COLLATE SQL_Latin1_General_CP1_CI_AS)) c_fallback " +
                 "OUTER APPLY (SELECT TOP 1 [Material Code] FROM COO_ConsumptionData WHERE [Customer order No.] = erp.[CUSTOMERREF] COLLATE SQL_Latin1_General_CP1_CI_AS AND [Material Code] = erp.[Material Code] COLLATE SQL_Latin1_General_CP1_CI_AS) m";

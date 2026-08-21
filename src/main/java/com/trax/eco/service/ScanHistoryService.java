@@ -23,104 +23,40 @@ public class ScanHistoryService {
     @Autowired
     private PermissionService permissionService;
 
-    /**
-     * Get scan history with:
-     * - CustSize from PkList
-     * - ActualWght from CTNActWght
-     * - Deduplicated by CTNBarCode (latest scan only)
-     * - Filtered by factory permissions per user+app
-     *
-     * @param employeeCode Current user's employee code
-     * @param roleLevel    Current user's role level
-     * @param userFactory  Current user's factory
-     * @param appCode      Current app code (for factory permission scope)
-     * @param date         Date filter (YYYY-MM-DD)
-     * @param poNo         Optional PO filter
-     * @param factory      Optional factory filter (single)
-     */
     public List<Map<String, Object>> getScanHistory(
             String employeeCode, Integer roleLevel, String userFactory,
             String appCode, String date, String poNo, String factory) {
 
-        // Determine allowed factories
         List<String> allowedFactories = null;
         boolean isSuperAdmin = permissionService.isSuperAdmin(roleLevel);
 
         if (!isSuperAdmin) {
             allowedFactories = factoryPermissionService.getUserFactories(employeeCode, appCode);
-            // Always include own factory
             if (userFactory != null && !userFactory.isBlank() && !allowedFactories.contains(userFactory)) {
                 allowedFactories = new ArrayList<>(allowedFactories);
                 allowedFactories.add(userFactory);
             }
-            // If specific factory requested, validate it's allowed
             if (factory != null && !factory.isBlank()) {
                 if (!allowedFactories.contains(factory)) {
-                    return Collections.emptyList(); // Not allowed
+                    return Collections.emptyList();
                 }
-                allowedFactories = List.of(factory); // Narrow to requested
+                allowedFactories = List.of(factory);
             }
         } else if (factory != null && !factory.isBlank()) {
-            // SuperAdmin with specific factory filter
             allowedFactories = List.of(factory);
         }
 
-        // Build optimized single query (replaces temp tables approach)
-        StringBuilder sql = new StringBuilder();
-        sql.append("WITH RankedScans AS ( ");
-        sql.append("  SELECT ");
-        sql.append("    a.SysCreateDate, a.PONo, a.CTNNo, a.PackedQty, ");
-        sql.append("    a.CTNBarCode, a.CTNLocation, a.CreatedBy, a.Factory, ");
-        sql.append("    b.CustSize, a.RecNo, ");
-        sql.append("    ROW_NUMBER() OVER(PARTITION BY a.CTNBarCode ORDER BY a.SysCreateDate DESC) AS Rnum ");
-        sql.append("  FROM dbo.InlineFGsWHCTNMaster a WITH(NOLOCK) ");
-        sql.append("  INNER JOIN dbo.InlineFGsWHPkList b WITH(NOLOCK) ");
-        sql.append("    ON a.PONo = b.PONo AND a.CTNSeriNo = b.CTNSeriNo ");
-        sql.append("  WHERE a.ReScan IS NULL ");
-
-        List<Object> params = new ArrayList<>();
-
-        // Date filter
-        if (date != null && !date.isBlank()) {
-            sql.append("  AND a.SysCreateDate BETWEEN ? AND DATEADD(DAY, 1, ?) ");
-            params.add(date);
-            params.add(date);
-        }
-
-        // PO filter
-        if (poNo != null && !poNo.isBlank()) {
-            sql.append("  AND a.PONo LIKE ? ");
-            params.add("%" + poNo.trim() + "%");
-        }
-
-        // Factory filter
-        if (allowedFactories != null && !allowedFactories.isEmpty()) {
-            sql.append("  AND a.Factory IN (");
-            for (int i = 0; i < allowedFactories.size(); i++) {
-                sql.append(i == 0 ? "?" : ",?");
-                params.add(allowedFactories.get(i));
-            }
-            sql.append(") ");
-        }
-
-        sql.append(") ");
-        sql.append("SELECT r.*, ");
-        sql.append("  ISNULL(( ");
-        sql.append("    SELECT TOP 1 ActualWght FROM dbo.InlineFGsWHCTNActWght WITH(NOLOCK) ");
-        sql.append("    WHERE CTNBarCode = r.CTNBarCode ORDER BY RecNo DESC ");
-        sql.append("  ), '0') AS ActualWght ");
-        sql.append("FROM RankedScans r ");
-        sql.append("WHERE r.Rnum = 1 ");
-        sql.append("ORDER BY r.SysCreateDate DESC");
-
+        String allowedFactoriesCsv = allowedFactories != null ? String.join(",", allowedFactories) : null;
+        String sql = "EXEC sp_FGS_GetScanHistoryV2 ?, ?, ?";
+        
         List<Map<String, Object>> result = new ArrayList<>();
 
         try (Connection conn = dataSource.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql.toString())) {
+             PreparedStatement ps = conn.prepareStatement(sql)) {
 
-            for (int i = 0; i < params.size(); i++) {
-                ps.setString(i + 1, params.get(i).toString());
-            }
+            ps.setString(1, (date != null && !date.isBlank()) ? date : null);
+            ps.setString(2, (poNo != null && !poNo.isBlank()) ? poNo.trim() : null);
+            ps.setString(3, allowedFactoriesCsv);
 
             ResultSet rs = ps.executeQuery();
             while (rs.next()) {
@@ -150,15 +86,12 @@ public class ScanHistoryService {
         return result;
     }
 
-    /**
-     * Update Factory for a specific row by RecNo
-     */
     public void updateFactory(int recNo, String newFactory) {
-        String sql = "UPDATE dbo.InlineFGsWHCTNMaster SET Factory = ? WHERE RecNo = ?";
+        String sql = "EXEC sp_FGS_UpdateFactory ?, ?";
         try (Connection conn = dataSource.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setString(1, newFactory);
-            ps.setInt(2, recNo);
+            ps.setInt(1, recNo);
+            ps.setString(2, newFactory);
             int rows = ps.executeUpdate();
             logger.info("updateFactory: RecNo={}, newFactory={}, affected={}", recNo, newFactory, rows);
         } catch (SQLException e) {
@@ -167,42 +100,29 @@ public class ScanHistoryService {
         }
     }
 
-    /**
-     * Soft-delete rows by RecNos: SET ShipStatus = 'del', Comment1 = username
-     */
     public int softDeleteRows(List<Integer> recNos, String userName) {
         if (recNos == null || recNos.isEmpty()) return 0;
 
-        StringBuilder sql = new StringBuilder(
-                "UPDATE dbo.InlineFGsWHCTNMaster SET ShipStatus = 'del', Comment1 = ? WHERE RecNo IN (");
-        for (int i = 0; i < recNos.size(); i++) {
-            sql.append(i == 0 ? "?" : ",?");
-        }
-        sql.append(")");
+        String recNosCsv = String.join(",", recNos.stream().map(String::valueOf).toArray(String[]::new));
+        String sql = "EXEC sp_FGS_SoftDeleteRows ?, ?";
 
         try (Connection conn = dataSource.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql.toString())) {
+             PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setString(1, userName);
-            for (int i = 0; i < recNos.size(); i++) {
-                ps.setInt(i + 2, recNos.get(i));
-            }
+            ps.setString(2, recNosCsv);
             int rows = ps.executeUpdate();
-            logger.info("softDeleteRows: user={}, recNos={}, affected={}", userName, recNos, rows);
+            logger.info("softDeleteRows: user={}, recNos={}, affected={}", userName, recNosCsv, rows);
             return rows;
         } catch (SQLException e) {
             logger.error("Error soft-deleting rows: {}", e.getMessage(), e);
             throw new RuntimeException("Failed to delete rows: " + e.getMessage(), e);
         }
     }
-    /**
-     * Get summary: Style, OrderNo, PONo, InFGsQty
-     * Role-aware: SuperAdmin/Admin get all factories, others filtered by allowed factories
-     */
+
     public List<Map<String, Object>> getSummary(
             String employeeCode, Integer roleLevel, String userFactory,
             String appCode, String date, String poNo) {
 
-        // Determine allowed factories (same logic as getScanHistory)
         List<String> allowedFactories = null;
         boolean isSuperAdmin = permissionService.isSuperAdmin(roleLevel);
         boolean isAdmin = permissionService.isAdminOrAbove(roleLevel);
@@ -215,59 +135,16 @@ public class ScanHistoryService {
             }
         }
 
-        // Build query with dynamic filters
-        StringBuilder sql = new StringBuilder();
-        List<Object> params = new ArrayList<>();
-
-        sql.append("WITH ValidCTN AS ( ");
-        sql.append("  SELECT DISTINCT CTNSeriNo ");
-        sql.append("  FROM InlineFGsWHCTNMaster WITH(NOLOCK) ");
-        sql.append("  WHERE COALESCE(ShipStatus,'') <> 'del' ");
-        sql.append("    AND Comment1 IS NULL ");
-
-        // Case 1: PO provided -> filter by PO, ignore date
-        // Case 2: No PO -> filter by date
-        if (poNo != null && !poNo.isBlank()) {
-            sql.append("    AND PONo LIKE ? ");
-            params.add("%" + poNo.trim() + "%");
-        } else {
-            sql.append("    AND SysCreateDate BETWEEN ? AND DATEADD(DAY, 1, ?) ");
-            params.add(date);
-            params.add(date);
-        }
-
-        // Factory filter based on role
-        if (allowedFactories != null && !allowedFactories.isEmpty()) {
-            sql.append("    AND Factory IN (");
-            for (int i = 0; i < allowedFactories.size(); i++) {
-                sql.append(i == 0 ? "?" : ",?");
-                params.add(allowedFactories.get(i));
-            }
-            sql.append(") ");
-        }
-
-        sql.append("), ");
-        sql.append("POSummary AS ( ");
-        sql.append("  SELECT p.PONo, SUM(p.PackedQty) AS InFGsQty ");
-        sql.append("  FROM InlineFGsWHPkList p WITH(NOLOCK) ");
-        sql.append("  INNER JOIN ValidCTN v ON p.CTNSeriNo = v.CTNSeriNo ");
-        sql.append("  GROUP BY p.PONo ");
-        sql.append(") ");
-        sql.append("SELECT m.Itemnumber AS Style, m.Customerrequisition AS OrderNo, ");
-        sql.append("  ps.PONo, ps.InFGsQty ");
-        sql.append("FROM POSummary ps ");
-        sql.append("LEFT JOIN saoship s WITH(NOLOCK) ON ps.PONo = s.LotRef ");
-        sql.append("LEFT JOIN InlineERPWHMaterialFull m WITH(NOLOCK) ON s.LotRef = m.Customerreference ");
-        sql.append("GROUP BY m.Itemnumber, m.Customerrequisition, ps.PONo, ps.InFGsQty ");
-        sql.append("ORDER BY m.Itemnumber, ps.PONo");
+        String allowedFactoriesCsv = allowedFactories != null ? String.join(",", allowedFactories) : null;
+        String sql = "EXEC sp_FGS_GetScanSummary ?, ?, ?";
 
         List<Map<String, Object>> result = new ArrayList<>();
         try (Connection conn = dataSource.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql.toString())) {
+             PreparedStatement ps = conn.prepareStatement(sql)) {
 
-            for (int i = 0; i < params.size(); i++) {
-                ps.setString(i + 1, params.get(i).toString());
-            }
+            ps.setString(1, (date != null && !date.isBlank()) ? date : null);
+            ps.setString(2, (poNo != null && !poNo.isBlank()) ? poNo.trim() : null);
+            ps.setString(3, allowedFactoriesCsv);
 
             ResultSet rs = ps.executeQuery();
             while (rs.next()) {
@@ -286,10 +163,6 @@ public class ScanHistoryService {
         return result;
     }
 
-    /**
-     * PO Summary: PONo, ReqCTN, FGsCTN, InFGsQty (Yes button)
-     * Role-aware: Admin/SuperAdmin get all factories, others filtered by allowed factories
-     */
     public List<Map<String, Object>> getPoSummary(
             String poNo, String employeeCode, Integer roleLevel,
             String userFactory, String appCode) {
@@ -305,42 +178,14 @@ public class ScanHistoryService {
             }
         }
 
-        StringBuilder sql = new StringBuilder();
-        List<Object> params = new ArrayList<>();
-
-        sql.append("WITH Tmp AS ( ");
-        sql.append("  SELECT DISTINCT PONo, CTNSeriNo ");
-        sql.append("  FROM InlineFGsWHPkList WITH(NOLOCK) ");
-        sql.append("  WHERE PONo COLLATE Latin1_General_CI_AS = ? ");
-        params.add(poNo);
-        sql.append(") ");
-        sql.append("SELECT d.PONo, d.ReqCTN, ");
-        sql.append("  COUNT(DISTINCT b.CTNSeriNo) AS FGsCTN, ");
-        sql.append("  SUM(b.PackedQty) AS InFGsQty ");
-        sql.append("FROM Tmp a ");
-        sql.append("LEFT JOIN InlineFGsWHCTNMaster b WITH(NOLOCK) ");
-        sql.append("  ON b.CTNSeriNo = a.CTNSeriNo AND a.PONo = b.PONo ");
-        sql.append("LEFT JOIN (SELECT PONo, COUNT(CTNSeriNo) AS ReqCTN FROM Tmp GROUP BY PONo) d ");
-        sql.append("  ON d.PONo = a.PONo ");
-        sql.append("WHERE b.Comment1 IS NULL ");
-
-        if (allowedFactories != null && !allowedFactories.isEmpty()) {
-            sql.append("AND b.Factory IN (");
-            for (int i = 0; i < allowedFactories.size(); i++) {
-                sql.append(i == 0 ? "?" : ",?");
-                params.add(allowedFactories.get(i));
-            }
-            sql.append(") ");
-        }
-
-        sql.append("GROUP BY d.PONo, d.ReqCTN");
+        String allowedFactoriesCsv = allowedFactories != null ? String.join(",", allowedFactories) : null;
+        String sql = "EXEC sp_FGS_GetPoSummary ?, ?";
 
         List<Map<String, Object>> result = new ArrayList<>();
         try (Connection conn = dataSource.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql.toString())) {
-            for (int i = 0; i < params.size(); i++) {
-                ps.setString(i + 1, params.get(i).toString());
-            }
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, poNo);
+            ps.setString(2, allowedFactoriesCsv);
             ResultSet rs = ps.executeQuery();
             while (rs.next()) {
                 Map<String, Object> row = new LinkedHashMap<>();
@@ -358,10 +203,6 @@ public class ScanHistoryService {
         return result;
     }
 
-    /**
-     * PO CTN Detail: CTNNo, ManuSize, ReqQty, SumQty, CreatedBy, Factory, Date (No button)
-     * Role-aware: Admin/SuperAdmin get all, others filtered by allowed factories
-     */
     public List<Map<String, Object>> getPoDetail(
             String poNo, String employeeCode, Integer roleLevel,
             String userFactory, String appCode) {
@@ -377,38 +218,14 @@ public class ScanHistoryService {
             }
         }
 
-        StringBuilder sql = new StringBuilder();
-        List<Object> params = new ArrayList<>();
-
-        sql.append("SELECT a.CTNNo, a.ManuSize, a.PackedQty AS ReqQtybySize, ");
-        sql.append("  b.PackedQty AS SumQtybySize, b.CreatedBy, b.Factory, b.SysCreateDate ");
-        sql.append("FROM ( ");
-        sql.append("  SELECT PONo, CTNSeriNo, CTNNo, PackedQty, ManuSize ");
-        sql.append("  FROM InlineFGsWHPkList WITH(NOLOCK) ");
-        sql.append("  WHERE PONo = ? ");
-        params.add(poNo);
-        sql.append(") a ");
-        sql.append("LEFT JOIN InlineFGsWHCTNMaster b WITH(NOLOCK) ");
-        sql.append("  ON a.CTNSeriNo = b.CTNSeriNo AND a.PONo = b.PONo ");
-        sql.append("  AND b.Comment1 IS NULL ");
-
-        if (allowedFactories != null && !allowedFactories.isEmpty()) {
-            sql.append("  AND b.Factory IN (");
-            for (int i = 0; i < allowedFactories.size(); i++) {
-                sql.append(i == 0 ? "?" : ",?");
-                params.add(allowedFactories.get(i));
-            }
-            sql.append(") ");
-        }
-
-        sql.append("ORDER BY CAST(a.CTNNo AS INT)");
+        String allowedFactoriesCsv = allowedFactories != null ? String.join(",", allowedFactories) : null;
+        String sql = "EXEC sp_FGS_GetPoDetail ?, ?";
 
         List<Map<String, Object>> result = new ArrayList<>();
         try (Connection conn = dataSource.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql.toString())) {
-            for (int i = 0; i < params.size(); i++) {
-                ps.setString(i + 1, params.get(i).toString());
-            }
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, poNo);
+            ps.setString(2, allowedFactoriesCsv);
             ResultSet rs = ps.executeQuery();
             while (rs.next()) {
                 Map<String, Object> row = new LinkedHashMap<>();
