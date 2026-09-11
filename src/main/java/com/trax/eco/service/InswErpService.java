@@ -49,15 +49,15 @@ public class InswErpService {
 
         // 2. Direct OPENQUERY fallback using linked server [192.168.70.115_tsiiplan]
         String categoryFilter = buildCategoryFilter(category);
-        String fromStr = targetDateStr + " 05:00:00";
-        String toStr = LocalDate.parse(targetDateStr).plusDays(1).toString() + " 05:00:00";
+        String fromStr = LocalDate.parse(targetDateStr).minusDays(1).toString() + " 22:00:00";
+        String toStr = targetDateStr + " 22:00:00";
 
         String openQuerySql = String.format(
             "SELECT * FROM OPENQUERY([192.168.70.115_tsiiplan], '" +
             "    SELECT " +
             "        o.REFERENCEID                                       AS nomorDokKegiatan, " +
-            "        CONVERT(VARCHAR(19), t.MODIFIEDDATETIME, 120)       AS thoiGianThucTe, " +
-            "        CONVERT(VARCHAR(10), DATEADD(hour, -5, t.MODIFIEDDATETIME), 120) AS ngayBaoCaoCutoff5AM, " +
+            "        CONVERT(VARCHAR(19), DATEADD(hour, 7, t.MODIFIEDDATETIME), 120) AS thoiGianThucTe, " +
+            "        CONVERT(VARCHAR(10), DATEADD(hour, 2, t.MODIFIEDDATETIME), 120) AS ngayBaoCaoCutoff5AM, " +
             "        CASE o.REFERENCECATEGORY " +
             "            WHEN 0 THEN ''Xuất hàng bán (Sales)'' " +
             "            WHEN 2 THEN ''Nhập kho Thành phẩm (Production)'' " +
@@ -71,12 +71,13 @@ public class InswErpService {
             "        t.ITEMID                                            AS kdBarang, " +
             "        ISNULL(i.ECCITEMCUSTOMNAME, i.NAMEALIAS)            AS uraianBarang, " +
             "        i.ECCITEMCUSTOMCODE                                 AS hsCode, " +
-            "        t.QTY                                               AS jumlah, " +
+            "        ABS(t.QTY)                                          AS jumlah, " +
             "        i.ECCITEMCUSTOMUNITID                               AS kdSatuan, " +
             "        ISNULL(t.COSTAMOUNTPOSTED, t.COSTAMOUNTPHYSICAL)    AS nilai, " +
             "        d.INVENTLOCATIONID                                  AS kho " +
             "    FROM AXDB.dbo.INVENTTRANS t WITH (NOLOCK) " +
             "    INNER JOIN AXDB.dbo.INVENTTRANSORIGIN o WITH (NOLOCK) ON t.INVENTTRANSORIGIN = o.RECID AND t.DATAAREAID = o.DATAAREAID " +
+            "    LEFT JOIN AXDB.dbo.PRODTABLE pt WITH (NOLOCK)         ON pt.PRODID = o.REFERENCEID AND pt.DATAAREAID = o.DATAAREAID " +
             "    LEFT JOIN AXDB.dbo.INVENTTABLE i WITH (NOLOCK)         ON t.ITEMID = i.ITEMID AND t.DATAAREAID = i.DATAAREAID " +
             "    LEFT JOIN AXDB.dbo.INVENTDIM d WITH (NOLOCK)           ON t.INVENTDIMID = d.INVENTDIMID AND t.DATAAREAID = d.DATAAREAID " +
             "    WHERE t.DATAAREAID = ''tsi'' " +
@@ -101,15 +102,15 @@ public class InswErpService {
         if (category == null) return "";
         switch (category.toLowerCase()) {
             case "wip":
-                return "AND o.REFERENCECATEGORY = 8";
+                return "AND o.REFERENCECATEGORY = 8 AND t.STATUSISSUE IN (1, 2) AND pt.PRODSTATUS = 4";
             case "finished":
-                return "AND o.REFERENCECATEGORY = 2";
+                return "AND o.REFERENCECATEGORY = 2 AND t.STATUSRECEIPT IN (1, 2)";
             case "scrap":
                 return "AND (o.REFERENCECATEGORY = 6 OR d.INVENTLOCATIONID LIKE ''%SCRAP%'')";
             case "adjustment":
                 return "AND o.REFERENCECATEGORY = 4";
             case "auxiliary":
-                return "AND o.REFERENCECATEGORY = 3";
+                return "AND o.REFERENCECATEGORY = 3 AND t.STATUSRECEIPT IN (1, 2)";
             case "machinery":
                 return "AND (i.ITEMGROUPID LIKE ''%MESIN%'' OR i.ITEMGROUPID LIKE ''%ASSET%'')";
             default:

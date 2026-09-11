@@ -1,4 +1,4 @@
-package com.trax.eco.dto;
+package com.trax.eco.payload.response;
 
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -18,7 +18,7 @@ public class CooErpMaterialDTO {
     private String productionNumber;
     private String productionStatus;
     private String customerRequisition;
-    private String customerReference; // PO Number
+    private String customerReference;
     private String customerNo;
     private String customerOrderNo;
     private String fgStyle;

@@ -1,14 +1,12 @@
 package com.trax.eco.controller;
 
-import com.trax.eco.dto.CooErpMaterialDTO;
-import com.trax.eco.payload.response.ApiResponse;
 import com.trax.eco.service.CooService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
-import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/coo")
@@ -23,10 +21,10 @@ public class CooController {
             for (MultipartFile file : files) {
                 cooService.importCustomsData(file);
             }
-            return ResponseEntity.ok(ApiResponse.success("Imported customs data successfully", null));
+            return ResponseEntity.ok(Map.of("message", "Imported customs data successfully"));
         } catch (Exception e) {
             e.printStackTrace();
-            return ResponseEntity.badRequest().body(ApiResponse.error(400, "Error importing customs data: " + e.getMessage()));
+            return ResponseEntity.badRequest().body(Map.of("error", "Error importing customs data: " + e.getMessage()));
         }
     }
 
@@ -36,15 +34,15 @@ public class CooController {
             for (MultipartFile file : files) {
                 cooService.importConsumptionData(file);
             }
-            return ResponseEntity.ok(ApiResponse.success("Imported consumption data successfully", null));
+            return ResponseEntity.ok(Map.of("message", "Imported consumption data successfully"));
         } catch (Exception e) {
             e.printStackTrace();
-            return ResponseEntity.badRequest().body(ApiResponse.error(400, "Error importing consumption data: " + e.getMessage()));
+            return ResponseEntity.badRequest().body(Map.of("error", "Error importing consumption data: " + e.getMessage()));
         }
     }
 
     @GetMapping("/erp-materials")
-    public ResponseEntity<?> getErpMaterials(@RequestParam String poNumber) {
+    public ResponseEntity<?> getErpMaterials(@RequestParam("poNumber") String poNumber) {
         try {
             return ResponseEntity.ok(cooService.getErpMaterialsWithTiming(poNumber));
         } catch (Exception e) {
@@ -55,8 +53,8 @@ public class CooController {
 
     @GetMapping("/scale/read-lan")
     public ResponseEntity<?> readScaleLan(
-            @RequestParam(defaultValue = "192.168.1.150") String scaleIp,
-            @RequestParam(defaultValue = "8100") int port) {
+            @RequestParam(value = "scaleIp", defaultValue = "192.168.1.150") String scaleIp,
+            @RequestParam(value = "port", defaultValue = "8100") int port) {
         try {
             return ResponseEntity.ok(cooService.readScaleLan(scaleIp, port));
         } catch (Exception e) {
@@ -65,7 +63,7 @@ public class CooController {
     }
 
     @GetMapping("/customs")
-    public ResponseEntity<?> getCustomsData(@RequestParam(required = false) String search, @RequestParam(required = false) Integer limit) {
+    public ResponseEntity<?> getCustomsData(@RequestParam(value = "search", required = false) String search, @RequestParam(value = "limit", required = false) Integer limit) {
         try {
             return ResponseEntity.ok(cooService.getCustomsDataList(search, limit));
         } catch (Exception e) {
@@ -75,7 +73,7 @@ public class CooController {
     }
 
     @GetMapping("/consumption")
-    public ResponseEntity<?> getConsumptionData(@RequestParam(required = false) String search, @RequestParam(required = false) Integer limit) {
+    public ResponseEntity<?> getConsumptionData(@RequestParam(value = "search", required = false) String search, @RequestParam(value = "limit", required = false) Integer limit) {
         try {
             return ResponseEntity.ok(cooService.getConsumptionDataList(search, limit));
         } catch (Exception e) {

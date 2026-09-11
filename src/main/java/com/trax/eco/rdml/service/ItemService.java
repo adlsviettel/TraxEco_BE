@@ -315,13 +315,18 @@ public class ItemService {
             master = masterItemRepo.save(master);
         }
 
+        String cat = dto.getCategory();
+        if ((cat == null || cat.isBlank()) && dto.getAccessory() != null && dto.getAccessory().getSpecification() != null) {
+            cat = dto.getAccessory().getSpecification();
+        }
+
         Item item = Item.builder()
                 .masterItem(master)
                 .itemType(dto.getItemType() != null ? dto.getItemType() : "FABRIC")
                 .itemCode(dto.getItemCode())
                 .name(dto.getName())
                 .description(dto.getDescription())
-                .category(dto.getCategory())
+                .category(cat)
                 .supplierName(dto.getSupplierName())
                 .origin(dto.getOrigin())
                 .price(dto.getPrice())
@@ -592,7 +597,11 @@ public class ItemService {
         if (dto.getItemCode() != null) item.setItemCode(dto.getItemCode());
         item.setName(nullIfBlank(dto.getName()));
         item.setDescription(nullIfBlank(dto.getDescription()));
-        item.setCategory(nullIfBlank(dto.getCategory()));
+        String cat = dto.getCategory();
+        if ((cat == null || cat.isBlank()) && dto.getAccessory() != null && dto.getAccessory().getSpecification() != null) {
+            cat = dto.getAccessory().getSpecification();
+        }
+        item.setCategory(nullIfBlank(cat));
         item.setSupplierName(nullIfBlank(dto.getSupplierName()));
         item.setOrigin(nullIfBlank(dto.getOrigin()));
         item.setPrice(dto.getPrice());
@@ -650,7 +659,8 @@ public class ItemService {
         }
         if (dto.getAccessory() != null) {
             ItemAccessory a = accessoryRepo.findById(item.getId()).orElse(ItemAccessory.builder().item(item).build());
-            a.setSpecification(dto.getAccessory().getSpecification());
+            String spec = dto.getAccessory().getSpecification() != null ? dto.getAccessory().getSpecification() : item.getCategory();
+            a.setSpecification(nullIfBlank(spec));
             a.setComposition(dto.getAccessory().getComposition());
             a.setDescription(dto.getAccessory().getDescription());
             a.setSize(dto.getAccessory().getSize());
@@ -835,15 +845,21 @@ public class ItemService {
             dto.setHasSy(f.getHasSy());
         });
 
-        accessoryRepo.findById(item.getId()).ifPresent(a -> {
+        accessoryRepo.findById(item.getId()).ifPresentOrElse(a -> {
             ItemDto.AccessoryDto ad = new ItemDto.AccessoryDto();
-            ad.setSpecification(a.getSpecification());
+            ad.setSpecification(a.getSpecification() != null && !a.getSpecification().isBlank() ? a.getSpecification() : item.getCategory());
             ad.setComposition(a.getComposition());
             ad.setDescription(a.getDescription());
             ad.setSize(a.getSize());
             ad.setColor(a.getColor());
             ad.setWeightGsm(a.getWeightGsm());
             dto.setAccessory(ad);
+        }, () -> {
+            if ("ACCESSORY".equalsIgnoreCase(item.getItemType()) && item.getCategory() != null && !item.getCategory().isBlank()) {
+                ItemDto.AccessoryDto ad = new ItemDto.AccessoryDto();
+                ad.setSpecification(item.getCategory());
+                dto.setAccessory(ad);
+            }
         });
 
         patternRepo.findById(item.getId()).ifPresent(p -> {

@@ -1,6 +1,5 @@
 package com.trax.eco.service;
 
-import com.trax.eco.dto.CooErpMaterialDTO;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -348,53 +347,108 @@ public class CooService {
         if (inClause.isEmpty()) return new ArrayList<>();
         
         String openQuery = "SELECT " +
-                "st.DATAAREAID, st.SALESID, pt.PRODID, pt.PRODSTATUS, " +
-                "st.PURCHORDERFORMNUM, st.CUSTOMERREF, st.CUSTACCOUNT, " +
-                "id_fg.INVENTSTYLEID, sl.ITEMID, id_fg.INVENTCOLORID, id_fg.INVENTSIZEID, " +
-                "sl.SALESUNIT, st.SALESTYPE, sl.SALESSTATUS, " +
-                "it_rm.DATAAREAID AS RMAREA, it_rm.ITEMID AS RMITEMID, pb.ITEMID AS [Material Code], it_rm.PRODUCT, " +
-                "id_rm.CONFIGID, id_rm.INVENTCOLORID AS RMCOLOR, id_rm.INVENTSIZEID AS RMSIZE, id_rm.INVENTSTYLEID AS RMSTYLE, " +
-                "pb.UNITID AS [Unit Of RM], id_rm.INVENTBATCHID, id_rm.INVENTSERIALID, " +
-                "id_rm.INVENTLOCATIONID, id_rm.WMSLOCATIONID AS [Location], " +
-                "inv.RECID, inv.STATUSISSUE, " +
-                "it_rm.ECCITEMCUSTOMCODE, st.TRX_POLAT, " +
-                "pb.INVENTTRANSID, " +
-                "MAX(vj.DELIVERYDATE) AS DELIVERYDATE, " +
-                "MAX(ISNULL(ph.ORDERACCOUNT, '''')) AS [Supp Code], " +
-                "MAX(ISNULL(dpt.NAME, '''')) AS [Supplier], " +
-                "MAX(ISNULL(vj.COUNTRYREGIONID, '''')) AS [Country/region], " +
-                "MAX(ISNULL(vj.ECCPURCHDECLARENO, '''')) AS [Declaration number], " +
-                "MAX(ISNULL(pb.ECCPARTNAME, '''')) AS [Part Name], " +
-                "SUM(inv.QTY) AS [Reserve Qty], " +
-                "'''' AS [Plant Code field] " +
+                "st.DATAAREAID, st.SALESID, pt.PRODID, " +
+                "CASE pt.PRODSTATUS " +
+                "    WHEN 0 THEN ''Created'' " +
+                "    WHEN 1 THEN ''Costestimated'' " +
+                "    WHEN 2 THEN ''Scheduled'' " +
+                "    WHEN 3 THEN ''Released'' " +
+                "    WHEN 4 THEN ''Started'' " +
+                "    WHEN 5 THEN ''Reportedfinished'' " +
+                "    WHEN 7 THEN ''Ended'' " +
+                "    ELSE CAST(pt.PRODSTATUS AS VARCHAR) " +
+                "END AS PRODSTATUS, " +
+                "st.PURCHORDERFORMNUM, st.CUSTOMERREF, " +
+                "st.ECCCUSTNUM AS CUSTACCOUNT, " +
+                "st.TRX_NCUSTNUMBER AS CUSTNUMBER, " +
+                "st.ECCCUSTPURCHNUM, " +
+                "id_fg.INVENTSTYLEID, sl.ITEMID AS FG_ITEMID, id_fg.INVENTCOLORID, id_fg.INVENTSIZEID, " +
+                "sl.SALESUNIT, " +
+                "st.ECCSALESORDERTYPEID AS SALESTYPE, " +
+                "CASE sl.SALESSTATUS " +
+                "    WHEN 1 THEN ''Open order'' " +
+                "    WHEN 2 THEN ''Delivered'' " +
+                "    WHEN 3 THEN ''Invoiced'' " +
+                "    WHEN 4 THEN ''Canceled'' " +
+                "    ELSE CAST(sl.SALESSTATUS AS VARCHAR) " +
+                "END AS SALESSTATUS, " +
+                "sl.SALESQTY, " +
+                "iig.ITEMGROUPID AS RMAREA, pb.ITEMID AS [Material Code], " +
+                "ISNULL(ec_rm.NAME, it_rm.NAMEALIAS) AS [Material Name], " +
+                "id_rm.CONFIGID, id_rm.INVENTCOLORID AS RMCOLOR, " +
+                "ISNULL(cl.NAME, id_rm.INVENTCOLORID) AS COLORNAME, " +
+                "id_rm.INVENTSIZEID AS RMSIZE, id_rm.INVENTSTYLEID AS RMSTYLE, " +
+                "pb.BOMCONSUMP AS BOMQTY, ABS(inv.QTY) AS [Reserve Qty], pb.UNITID AS [Unit Of RM], " +
+                "CASE inv.STATUSISSUE " +
+                "    WHEN 1 THEN ''Sold'' " +
+                "    WHEN 2 THEN ''Deducted'' " +
+                "    WHEN 3 THEN ''Picked'' " +
+                "    WHEN 4 THEN ''Reserved physical'' " +
+                "    WHEN 5 THEN ''Reserved ordered'' " +
+                "    WHEN 6 THEN ''On order'' " +
+                "    WHEN 7 THEN ''Quotated issue'' " +
+                "    ELSE ''None'' " +
+                "END AS STATUSISSUE, " +
+                "id_rm.INVENTBATCHID, id_rm.INVENTSERIALID, " +
+                "ISNULL(ph.ORDERACCOUNT, '''') AS [Supp Code], ISNULL(dpt.NAME, '''') AS [Supplier], " +
+                "CASE WHEN ph.PURCHSTATUS IS NULL THEN '''' ELSE ''Draft'' END AS PURCHSTATUS, " +
+                "pl.NAME AS [Text], pl.PURCHPRICE, pl.PURCHUNIT, " +
+                "CAST(0 AS NUMERIC(32, 6)) AS PURCHQTY, " +
+                "id_rm.INVENTLOCATIONID, id_rm.WMSLOCATIONID AS [Location], inv.RECID AS INVENTTRANSID, " +
+                "ISNULL(vj.COUNTRYREGIONID, '''') AS [Country/region], it_rm.ECCITEMCUSTOMCODE, " +
+                "vj.PACKINGSLIPID, ISNULL(vj.ECCPURCHDECLARENO, '''') AS [Declaration number], " +
+                "ISNULL(pb.ECCPARTNAME, '''') AS [Part Name], pb.QTYBOMCALC AS BOMCONSUMP, pl.LINENUMBER, vj.DELIVERYDATE, " +
+                "vt.ORDERED, vt.QTY AS RECEIVEDQTY, ph.CURRENCYCODE, " +
+                "ISNULL(ec_rm.DESCRIPTION, '''') AS [PRODUCT], " +
+                "st.TRX_ADSPLANCODE AS ECCPLANTID, st.TRX_POLAT " +
                 "FROM AXDB.dbo.SALESTABLE st WITH (NOLOCK) " +
                 "JOIN AXDB.dbo.SALESLINE sl WITH (NOLOCK) ON st.SALESID = sl.SALESID AND st.DATAAREAID = sl.DATAAREAID " +
                 "LEFT JOIN AXDB.dbo.INVENTDIM id_fg WITH (NOLOCK) ON sl.INVENTDIMID = id_fg.INVENTDIMID AND sl.DATAAREAID = id_fg.DATAAREAID " +
                 "JOIN AXDB.dbo.PRODTABLE pt WITH (NOLOCK) ON pt.INVENTREFTRANSID = sl.INVENTTRANSID AND pt.DATAAREAID = sl.DATAAREAID " +
                 "JOIN AXDB.dbo.PRODBOM pb WITH (NOLOCK) ON pt.PRODID = pb.PRODID AND pt.DATAAREAID = pb.DATAAREAID " +
                 "JOIN AXDB.dbo.INVENTTABLE it_rm WITH (NOLOCK) ON pb.ITEMID = it_rm.ITEMID AND pb.DATAAREAID = it_rm.DATAAREAID " +
+                "LEFT JOIN AXDB.dbo.ECORESPRODUCTTRANSLATION ec_rm WITH (NOLOCK) ON ec_rm.PRODUCT = it_rm.PRODUCT AND ec_rm.LANGUAGEID = ''en-us'' " +
                 "JOIN AXDB.dbo.INVENTITEMGROUPITEM iig WITH (NOLOCK) ON iig.ITEMDATAAREAID = it_rm.DATAAREAID AND iig.ITEMID = it_rm.ITEMID AND iig.ITEMGROUPID = ''RFB'' " +
                 "JOIN AXDB.dbo.INVENTTRANSORIGIN ito WITH (NOLOCK) ON ito.INVENTTRANSID = pb.INVENTTRANSID AND ito.DATAAREAID = pb.DATAAREAID " +
                 "JOIN AXDB.dbo.INVENTTRANS inv WITH (NOLOCK) ON inv.INVENTTRANSORIGIN = ito.RECID AND inv.DATAAREAID = ito.DATAAREAID " +
                 "LEFT JOIN AXDB.dbo.INVENTDIM id_rm WITH (NOLOCK) ON inv.INVENTDIMID = id_rm.INVENTDIMID AND inv.DATAAREAID = id_rm.DATAAREAID " +
+                "LEFT JOIN AXDB.dbo.ECCECORESCOLORLOOKUP cl WITH (NOLOCK) ON cl.DIMVALUE = id_rm.INVENTCOLORID AND cl.PRODUCTMASTER = it_rm.PRODUCT " +
                 "LEFT JOIN AXDB.dbo.PURCHTABLE ph WITH (NOLOCK) ON ph.PURCHID = id_rm.INVENTBATCHID AND ph.DATAAREAID = st.DATAAREAID " +
                 "LEFT JOIN AXDB.dbo.VENDTABLE v2 WITH (NOLOCK) ON v2.ACCOUNTNUM = ph.ORDERACCOUNT AND v2.DATAAREAID = st.DATAAREAID " +
                 "LEFT JOIN AXDB.dbo.DIRPARTYTABLE dpt WITH (NOLOCK) ON dpt.RECID = v2.PARTY " +
-                "LEFT JOIN AXDB.dbo.VENDPACKINGSLIPJOUR vj WITH (NOLOCK) ON vj.PURCHID = id_rm.INVENTBATCHID AND vj.DATAAREAID = st.DATAAREAID " +
+                "LEFT JOIN AXDB.dbo.PURCHLINE pl WITH (NOLOCK) ON pl.PURCHID = id_rm.INVENTBATCHID AND pl.ITEMID = pb.ITEMID AND pl.DATAAREAID = ph.DATAAREAID " +
+                "    AND pl.LINENUMBER = ( " +
+                "        SELECT MIN(pl2.LINENUMBER) " +
+                "        FROM AXDB.dbo.PURCHLINE pl2 " +
+                "        JOIN AXDB.dbo.INVENTDIM id2 ON pl2.INVENTDIMID = id2.INVENTDIMID AND pl2.DATAAREAID = id2.DATAAREAID " +
+                "        WHERE pl2.PURCHID = id_rm.INVENTBATCHID AND pl2.ITEMID = pb.ITEMID AND pl2.DATAAREAID = ph.DATAAREAID " +
+                "        AND id2.INVENTCOLORID = id_rm.INVENTCOLORID " +
+                "    ) " +
+                "LEFT JOIN AXDB.dbo.VENDPACKINGSLIPTRANS vt WITH (NOLOCK) ON vt.ORIGPURCHID = pl.PURCHID AND vt.ITEMID = pl.ITEMID AND vt.PURCHASELINELINENUMBER = pl.LINENUMBER AND vt.DATAAREAID = st.DATAAREAID " +
+                "LEFT JOIN AXDB.dbo.VENDPACKINGSLIPJOUR vj WITH (NOLOCK) ON vj.PACKINGSLIPID = vt.PACKINGSLIPID AND vj.PURCHID = vt.ORIGPURCHID AND vj.DATAAREAID = st.DATAAREAID " +
                 "WHERE st.CUSTOMERREF IN (" + inClause + ") AND st.DATAAREAID = ''a1a'' " +
                 "AND ISNULL(id_rm.INVENTLOCATIONID, '''') <> ''CEN-MATV'' " +
                 "AND ISNULL(it_rm.ECCITEMCUSTOMCODE, '''') <> ''DK1'' " +
-                "GROUP BY st.DATAAREAID, st.SALESID, pt.PRODID, pt.PRODSTATUS, st.PURCHORDERFORMNUM, st.CUSTOMERREF, st.CUSTACCOUNT, id_fg.INVENTSTYLEID, sl.ITEMID, id_fg.INVENTCOLORID, id_fg.INVENTSIZEID, sl.SALESUNIT, st.SALESTYPE, sl.SALESSTATUS, it_rm.DATAAREAID, it_rm.ITEMID, pb.ITEMID, it_rm.PRODUCT, id_rm.CONFIGID, id_rm.INVENTCOLORID, id_rm.INVENTSIZEID, id_rm.INVENTSTYLEID, pb.UNITID, id_rm.INVENTBATCHID, id_rm.INVENTSERIALID, id_rm.INVENTLOCATIONID, id_rm.WMSLOCATIONID, inv.RECID, inv.STATUSISSUE, it_rm.ECCITEMCUSTOMCODE, st.TRX_POLAT, pb.INVENTTRANSID";
+                "AND (pl.LINENUMBER IS NOT NULL OR ph.PURCHID IS NULL) " +
+                "GROUP BY " +
+                "st.DATAAREAID, st.SALESID, pt.PRODID, pt.PRODSTATUS, st.PURCHORDERFORMNUM, st.CUSTOMERREF, st.ECCCUSTNUM, st.TRX_NCUSTNUMBER, st.ECCCUSTPURCHNUM, " +
+                "id_fg.INVENTSTYLEID, sl.ITEMID, id_fg.INVENTCOLORID, id_fg.INVENTSIZEID, sl.SALESUNIT, st.ECCSALESORDERTYPEID, sl.SALESSTATUS, sl.SALESQTY, " +
+                "iig.ITEMGROUPID, pb.ITEMID, it_rm.NAMEALIAS, ec_rm.NAME, ec_rm.DESCRIPTION, id_rm.CONFIGID, id_rm.INVENTCOLORID, cl.NAME, id_rm.INVENTSIZEID, id_rm.INVENTSTYLEID, " +
+                "pb.UNITID, id_rm.INVENTBATCHID, id_rm.INVENTSERIALID, id_rm.INVENTLOCATIONID, id_rm.WMSLOCATIONID, " +
+                "it_rm.ECCITEMCUSTOMCODE, pb.LINENUM, inv.RECID, vt.RECID, vj.PACKINGSLIPID, st.TRX_ADSPLANCODE, st.TRX_POLAT, " +
+                "pb.BOMQTY, pb.BOMCONSUMP, inv.QTY, inv.STATUSISSUE, ph.ORDERACCOUNT, dpt.NAME, ph.PURCHSTATUS, pl.NAME, pl.PURCHPRICE, pl.PURCHUNIT, " +
+                "vj.COUNTRYREGIONID, vj.ECCPURCHDECLARENO, pb.ECCPARTNAME, pb.QTYBOMCALC, pl.LINENUMBER, vj.DELIVERYDATE, vt.ORDERED, vt.QTY, ph.CURRENCYCODE";
 
         String sql = "SELECT erp.*, " +
                 "ISNULL(NULLIF(erp.[Declaration number], ''), COALESCE(c_exact.[Số TK], c_fallback.[Số TK])) as computedDeclarationNumber, " +
                 "ISNULL(NULLIF(COALESCE(c_exact.[Xuất xứ], c_fallback.[Xuất xứ]), ''), erp.[Country/region]) as computedCountryRegion, " +
                 "CASE WHEN COALESCE(c_exact.[Số TK], c_fallback.[Số TK]) IS NULL THEN 'Missing Declaration' ELSE NULL END as computedMissing, " +
                 "CAST(CASE WHEN m.[Material Code] IS NOT NULL THEN 1 ELSE 0 END AS BIT) as isMainFabric " +
-                "FROM OPENQUERY([192.168.70.115_tsiiplan], '" + openQuery + "') erp " +
+                "FROM OPENQUERY([192.168.70.115], '" + openQuery + "') erp " +
                 "OUTER APPLY (SELECT TOP 1 [Xuất xứ], [Số TK] FROM COO_CustomsData WHERE erp.[Declaration number] <> '' AND [Số TK] = erp.[Declaration number] COLLATE SQL_Latin1_General_CP1_CI_AS) c_exact " +
                 "OUTER APPLY (SELECT TOP 1 [Xuất xứ], [Số TK] FROM COO_CustomsData WHERE NULLIF(erp.[Declaration number], '') IS NULL AND c_exact.[Số TK] IS NULL AND ([Số hóa đơn] = erp.INVENTSERIALID COLLATE SQL_Latin1_General_CP1_CI_AS OR [Số hợp đồng] = erp.INVENTSERIALID COLLATE SQL_Latin1_General_CP1_CI_AS OR [Số hóa đơn] = erp.INVENTBATCHID COLLATE SQL_Latin1_General_CP1_CI_AS OR [Số hợp đồng] = erp.INVENTBATCHID COLLATE SQL_Latin1_General_CP1_CI_AS)) c_fallback " +
-                "OUTER APPLY (SELECT TOP 1 [Material Code] FROM COO_ConsumptionData WHERE [Customer order No.] = erp.[CUSTOMERREF] COLLATE SQL_Latin1_General_CP1_CI_AS AND [Material Code] = erp.[Material Code] COLLATE SQL_Latin1_General_CP1_CI_AS) m";
+                "OUTER APPLY (SELECT TOP 1 [Material Code] FROM COO_ConsumptionData WHERE [Material Code] = erp.[Material Code] COLLATE SQL_Latin1_General_CP1_CI_AS) m " +
+                "ORDER BY erp.CUSTOMERREF, erp.PRODID, erp.[Material Code], erp.[Product receipt]";
 
         List<CooErpMaterialDTO> results = jdbcTemplate.query(sql, (rs, rowNum) -> CooErpMaterialDTO.builder()
                 .company(rs.getString("DATAAREAID"))
@@ -404,22 +458,24 @@ public class CooService {
                 .customerRequisition(rs.getString("PURCHORDERFORMNUM"))
                 .customerReference(rs.getString("CUSTOMERREF"))
                 .customerNo(rs.getString("CUSTACCOUNT"))
-                .customerOrderNo(rs.getString("CUSTOMERREF"))
+                .customerOrderNo(rs.getString("ECCCUSTPURCHNUM") != null ? rs.getString("ECCCUSTPURCHNUM") : rs.getString("CUSTOMERREF"))
                 .fgStyle(rs.getString("INVENTSTYLEID"))
-                .itemFgNumber(rs.getString("ITEMID"))
+                .itemFgNumber(rs.getString("FG_ITEMID"))
                 .garmentColor(rs.getString("INVENTCOLORID"))
                 .itemFgSize(rs.getString("INVENTSIZEID"))
                 .unitOfFg(rs.getString("SALESUNIT"))
                 .salesOrderType(rs.getString("SALESTYPE"))
                 .saleOrderLineStatus(rs.getString("SALESSTATUS"))
+                .quantitySalesLine(rs.getBigDecimal("SALESQTY"))
                 .matrClass(rs.getString("RMAREA"))
                 .materialCode(rs.getString("Material Code"))
-                .materialName(rs.getString("PRODUCT"))
+                .materialName(rs.getString("Material Name"))
                 .bomConfigId(rs.getString("CONFIGID"))
                 .color(rs.getString("RMCOLOR"))
-                .colorName(rs.getString("RMCOLOR"))
+                .colorName(rs.getString("COLORNAME"))
                 .size(rs.getString("RMSIZE"))
                 .rmStyle(rs.getString("RMSTYLE"))
+                .requireQty(rs.getBigDecimal("BOMQTY"))
                 .reserveQty(rs.getBigDecimal("Reserve Qty"))
                 .unitOfRm(rs.getString("Unit Of RM"))
                 .issueStatus(rs.getString("STATUSISSUE"))
@@ -427,16 +483,28 @@ public class CooService {
                 .serialNumber(rs.getString("INVENTSERIALID"))
                 .suppCode(rs.getString("Supp Code"))
                 .supplier(rs.getString("Supplier"))
+                .purchaseOrderStatus(rs.getString("PURCHSTATUS"))
+                .text(rs.getString("Text"))
+                .priceRmPo(rs.getBigDecimal("PURCHPRICE"))
+                .unitOfRmPo(rs.getString("PURCHUNIT"))
+                .quantityPo(rs.getBigDecimal("PURCHQTY"))
                 .warehouse(rs.getString("INVENTLOCATIONID"))
                 .location(rs.getString("Location"))
+                .referenceLot(rs.getString("INVENTTRANSID"))
                 .countryRegion("THAILND".equalsIgnoreCase(rs.getString("computedCountryRegion")) ? "THAILAND" : rs.getString("computedCountryRegion"))
                 .customCode(rs.getString("ECCITEMCUSTOMCODE"))
+                .productReceipt(rs.getString("PACKINGSLIPID"))
                 .declarationNumber(rs.getString("computedDeclarationNumber"))
                 .partName(rs.getString("Part Name"))
+                .bomConsumption(rs.getBigDecimal("BOMCONSUMP"))
+                .purchLine(rs.getString("LINENUMBER"))
                 .deliveryDate(rs.getDate("DELIVERYDATE"))
+                .quantityOrder(rs.getBigDecimal("ORDERED"))
+                .quantityReceived(rs.getBigDecimal("RECEIVEDQTY"))
+                .currency(rs.getString("CURRENCYCODE"))
                 .productDescriptionOfMaterial(rs.getString("PRODUCT"))
-                .plantCodeField(rs.getString("Plant Code field"))
-                .customerNumber(rs.getString("CUSTACCOUNT"))
+                .plantCodeField(rs.getString("ECCPLANTID"))
+                .customerNumber(rs.getString("CUSTNUMBER"))
                 .trxPolat(rs.getString("TRX_POLAT"))
                 .isMainFabric(rs.getBoolean("isMainFabric"))
                 .missingFromWeekly(rs.getString("computedMissing"))
@@ -470,6 +538,31 @@ public class CooService {
 
             boolean hasMainFabricInPo = (mainFabric != null);
 
+            // FormType & Remark rules specified by user:
+            // FormType & Remark MUST strictly follow the Country of the MAIN FABRIC item of the PO!
+            String mainFabricCountry = (mainFabric != null && mainFabric.getCountryRegion() != null && !mainFabric.getCountryRegion().trim().isEmpty())
+                    ? mainFabric.getCountryRegion()
+                    : poCountry;
+
+            String mainFabricCountryUpper = mainFabricCountry != null ? mainFabricCountry.trim().toUpperCase() : "";
+            String groupFormType = "";
+            String groupRemark = "";
+
+            if (mainFabricCountryUpper.isEmpty() || mainFabricCountryUpper.equals("VNM") || mainFabricCountryUpper.equals("VN")) {
+                groupFormType = "";
+                groupRemark = "";
+            } else if (mainFabricCountryUpper.equals("VIETNAME") || mainFabricCountryUpper.equals("VIETNAM") || mainFabricCountryUpper.equals("VIỆT NAM") || mainFabricCountryUpper.equals("VIET NAM")) {
+                groupFormType = "FORM EUR.1";
+                groupRemark = "";
+            } else {
+                groupFormType = "FORM EUR.1-NO";
+                String formattedCountry = mainFabricCountry.trim().substring(0, 1).toUpperCase() + mainFabricCountry.trim().substring(1).toLowerCase();
+                if ("THAILND".equalsIgnoreCase(mainFabricCountry.trim()) || "THAILAND".equalsIgnoreCase(mainFabricCountry.trim())) {
+                    formattedCountry = "Thailand";
+                }
+                groupRemark = "Main Fabric Import from " + formattedCountry;
+            }
+
             for (CooErpMaterialDTO dto : group) {
                 boolean sqlFlaggedMissing = (dto.getMissingFromWeekly() != null && dto.getMissingFromWeekly().contains("Missing"));
                 boolean inheritedDecl = false;
@@ -499,27 +592,9 @@ public class CooService {
                     dto.setMissingFromWeekly(null);
                 }
 
-                // FormType & Remark rules specified by user:
-                // 1. If Country is VNM or VN (or empty): FormType = "", Remark = ""
-                // 2. If Country is VIETNAME / VIETNAM / VIỆT NAM: FormType = "FORM EUR.1", Remark = ""
-                // 3. Foreign Country (Thailand, China, etc.): FormType = "FORM EUR.1-NO", Remark = "Main Fabric Import from [Country]"
-                String country = dto.getCountryRegion();
-                String countryUpper = country != null ? country.trim().toUpperCase() : "";
-
-                if (countryUpper.isEmpty() || countryUpper.equals("VNM") || countryUpper.equals("VN")) {
-                    dto.setFormType("");
-                    dto.setRemark("");
-                } else if (countryUpper.equals("VIETNAME") || countryUpper.equals("VIETNAM") || countryUpper.equals("VIỆT NAM") || countryUpper.equals("VIET NAM")) {
-                    dto.setFormType("FORM EUR.1");
-                    dto.setRemark("");
-                } else {
-                    dto.setFormType("FORM EUR.1-NO");
-                    String formattedCountry = country.substring(0, 1).toUpperCase() + country.substring(1).toLowerCase();
-                    if ("THAILND".equalsIgnoreCase(country) || "THAILAND".equalsIgnoreCase(country)) {
-                        formattedCountry = "Thailand";
-                    }
-                    dto.setRemark("Main Fabric Import from " + formattedCountry);
-                }
+                // Apply Main Fabric's FormType & Remark to all rows of this PO group
+                dto.setFormType(groupFormType);
+                dto.setRemark(groupRemark);
             }
         }
 
@@ -612,5 +687,77 @@ public class CooService {
         }
         String sql = "SELECT " + topClause + "Id, [Customer order No.], [Material Code], [Viet Nam name FG], [Eng name FG], [Unit Of FG], [Customs code], [Có xuất xứ], [Không có xuất xứ], [ImportDate] FROM COO_ConsumptionData ORDER BY Id DESC";
         return jdbcTemplate.queryForList(sql);
+    }
+
+    @lombok.Data
+    @lombok.Builder
+    @lombok.NoArgsConstructor
+    @lombok.AllArgsConstructor
+    public static class CooErpMaterialDTO {
+        private String company;
+        private String salesOrder;
+        private String productionNumber;
+        private String productionStatus;
+        private String customerRequisition;
+        private String customerReference;
+        private String customerNo;
+        private String customerOrderNo;
+        private String fgStyle;
+        private String itemFgNumber;
+        private String garmentColor;
+        private String itemFgSize;
+        private String unitOfFg;
+        private String salesOrderType;
+        private String saleOrderLineStatus;
+        private java.math.BigDecimal quantitySalesLine;
+        
+        private String matrClass;
+        private String materialCode;
+        private String materialName;
+        private String bomConfigId;
+        private String color;
+        private String colorName;
+        private String size;
+        private String rmStyle;
+        private java.math.BigDecimal requireQty;
+        private java.math.BigDecimal reserveQty;
+        private String unitOfRm;
+        
+        private String issueStatus;
+        private String inventBatchIdPo;
+        private String serialNumber;
+        private String suppCode;
+        private String supplier;
+        private String purchaseOrderStatus;
+        private String text;
+        private java.math.BigDecimal priceRmPo;
+        private String unitOfRmPo;
+        private java.math.BigDecimal quantityPo;
+        
+        private String warehouse;
+        private String location;
+        private String referenceLot;
+        private String countryRegion;
+        private String customCode;
+        private String productReceipt;
+        private String declarationNumber;
+        private String partName;
+        private java.math.BigDecimal bomConsumption;
+        
+        private String purchLine;
+        private java.sql.Date deliveryDate;
+        private java.math.BigDecimal quantityOrder;
+        private java.math.BigDecimal quantityReceived;
+        private String currency;
+        
+        private String productDescriptionOfMaterial;
+        private String plantCodeField;
+        private String customerNumber;
+        private String trxPolat;
+        
+        private Boolean isMainFabric;
+        private String missingFromWeekly;
+        private String formType;
+        private String remark;
     }
 }

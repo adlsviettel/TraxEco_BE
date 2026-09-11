@@ -159,7 +159,8 @@ public class F2SDeliveryScanService {
 
         // Query to get Total Elements
         String countSql = "SELECT COUNT(*) FROM dbo.InlineFGsWHImportSewing WITH (NOLOCK) " +
-                          "WHERE (WHStt IS NULL OR CASE WHEN ISNUMERIC(WHStt) = 1 THEN CAST(WHStt AS INT) ELSE 0 END < Qty) " +
+                          "WHERE (Comment IS NULL OR LTRIM(RTRIM(Comment)) = '') " +
+                          "AND (WHStt IS NULL OR CASE WHEN ISNUMERIC(WHStt) = 1 THEN CAST(WHStt AS INT) ELSE 0 END < Qty) " +
                           "AND DateCreate >= DATEADD(DAY,-7,GETDATE()) " +
                           "AND FacLine LIKE CAST(? AS VARCHAR(20)) + '%' " + searchCondition.toString();
         
@@ -172,11 +173,12 @@ public class F2SDeliveryScanService {
 
         String dataSql = 
             "WITH Paged AS ( " +
-            "  SELECT a.FacLine, a.JobNo, a.PONo, a.Color AS ColorID, b.Color AS ColorName, a.Size AS SizeID, b.Sizx AS SizeName, a.Qty AS TotalQty,a.WHStt QtyConfirm, a.Importer, a.Exporter, a.DateCreate, a.DateExport, a.RecNo, " +
+            "  SELECT a.FacLine, a.JobNo, a.PONo, a.Color AS ColorID, b.Color AS ColorName, a.Size AS SizeID, b.Sizx AS SizeName, a.Qty AS TotalQty, a.WHStt AS QtyConfirm, a.Importer, a.Exporter, a.DateCreate, a.DateExport, a.RecNo, a.Comment, " +
             "         ROW_NUMBER() OVER (ORDER BY a.DateCreate DESC) AS RowNum " +
             "  FROM ( " +
             "    SELECT * FROM dbo.InlineFGsWHImportSewing WITH (NOLOCK) " +
-            "    WHERE (WHStt IS NULL OR CASE WHEN ISNUMERIC(WHStt) = 1 THEN CAST(WHStt AS INT) ELSE 0 END < Qty) " +
+            "    WHERE (Comment IS NULL OR LTRIM(RTRIM(Comment)) = '') " +
+            "    AND (WHStt IS NULL OR CASE WHEN ISNUMERIC(WHStt) = 1 THEN CAST(WHStt AS INT) ELSE 0 END < Qty) " +
             "    AND DateCreate >= DATEADD(DAY,-7,GETDATE()) " +
             "    AND FacLine LIKE CAST(? AS VARCHAR(20)) + '%' " + searchCondition.toString() +
             "  ) a " +
@@ -207,16 +209,33 @@ public class F2SDeliveryScanService {
 
     /**
      * Xác nhận nhận hàng kho
-     * Cập nhật Comment (Username) và WHStt (Số lượng)
+     * Cập nhật đầy đủ: WHStt, WHUserCfm, Comment, Importer, DateExport, IdPart, SignImporter, SignExporter
      * Đồng thời lưu lịch sử vào bảng History.
      */
     @Transactional
     public int confirmReceive(String barcode, String actualQty, String username) {
-        // 1. Cập nhật bảng chính
+        String idPart = new java.text.SimpleDateFormat("yyyyMMddHHmmss").format(new java.util.Date());
+
+        // 1. Cập nhật bảng chính theo chuẩn nghiệp vụ Ipro (KHÔNG sửa Comment vì Comment dành riêng cho soft-delete khi user xóa dòng)
         String updateSql = "UPDATE dbo.InlineFGsWHImportSewing " +
-                           "SET WHStt = ?, Comment = ? " +
+                           "SET WHStt = ?, " +
+                           "    WHUserCfm = ?, " +
+                           "    Importer = ?, " +
+                           "    DateExport = ISNULL(DateExport, GETDATE()), " +
+                           "    IdPart = ISNULL(IdPart, ?), " +
+                           "    SignImporter = ISNULL(SignImporter, FacLine + '_' + ? + '_Importor_' + ? + '.jpg'), " +
+                           "    SignExporter = ISNULL(SignExporter, FacLine + '_' + ISNULL(Exporter, 'Line') + '_Exportor_' + ? + '.jpg') " +
                            "WHERE RecNo = ?";
-        int updatedRows = jdbcTemplate.update(updateSql, actualQty, username, barcode);
+
+        int updatedRows = jdbcTemplate.update(updateSql, 
+            actualQty, 
+            username, 
+            username, 
+            idPart, 
+            username, idPart, 
+            idPart, 
+            barcode
+        );
 
         // 2. Lưu lịch sử
         if (updatedRows > 0) {

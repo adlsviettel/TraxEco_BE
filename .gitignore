@@ -1,1 +1,6 @@
 target/
+logs/
+*.log
+options.txt
+run_args.txt
+sources.txt

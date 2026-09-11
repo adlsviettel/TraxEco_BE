@@ -54,7 +54,17 @@ public class F2SDeliveryReceiveController {
         String barcode = barcodeObj.toString();
         String username = user.getUsername();
 
-        int rows = scanService.confirmReceive(barcode, actualQtyObj.toString(), username);
+        int actualQty;
+        try {
+            actualQty = Integer.parseInt(actualQtyObj.toString().trim());
+            if (actualQty < 0) {
+                return ResponseEntity.badRequest().body(ApiResponse.error(400, "Số lượng thực nhận không được là số âm"));
+            }
+        } catch (NumberFormatException e) {
+            return ResponseEntity.badRequest().body(ApiResponse.error(400, "Số lượng thực nhận phải là số nguyên hợp lệ (không được chứa số âm hoặc số thập phân)"));
+        }
+
+        int rows = scanService.confirmReceive(barcode, String.valueOf(actualQty), username);
         if (rows > 0) {
             return ResponseEntity.ok(ApiResponse.success("Đã xác nhận nhận hàng", null));
         } else {

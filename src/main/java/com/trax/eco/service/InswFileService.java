@@ -269,7 +269,8 @@ public class InswFileService {
                     stmt.execute();
                 }
                 conn.commit();
-                insertAuditLog(conn, username, "parse", "file", fileId, "Parsed " + items.size() + " items");
+                insertAuditLog(conn, username, "parse", "file", fileId,
+                        "Parsed " + items.size() + " items" + (header != null && header.get("nomorPengajuan") != null ? " (Dok: " + header.get("nomorPengajuan") + ")" : ""));
                 return true;
             } catch (Exception e) {
                 conn.rollback();
@@ -284,12 +285,24 @@ public class InswFileService {
     // ─── Soft delete ────────────────────────────────────────────────────────────
     public boolean deleteFile(int fileId, String username) {
         try (Connection conn = dataSource.getConnection()) {
+            String fileName = null;
+            try (PreparedStatement stmt = conn.prepareStatement(
+                    "SELECT FileName FROM dbo.INSW_ImportedFiles WITH (NOLOCK) WHERE FileId = ?")) {
+                stmt.setInt(1, fileId);
+                try (ResultSet rs = stmt.executeQuery()) {
+                    if (rs.next()) {
+                        fileName = rs.getString("FileName");
+                    }
+                }
+            } catch (SQLException ignored) {}
+
             try (PreparedStatement stmt = conn.prepareStatement(
                     "UPDATE dbo.INSW_ImportedFiles SET IsDeleted = 1 WHERE FileId = ?")) {
                 stmt.setInt(1, fileId);
                 int rows = stmt.executeUpdate();
                 if (rows > 0) {
-                    insertAuditLog(conn, username, "delete", "file", fileId, "Soft deleted file");
+                    String detail = fileName != null ? "Deleted file: " + fileName : "Deleted file (ID: " + fileId + ")";
+                    insertAuditLog(conn, username, "delete", "file", fileId, detail);
                     return true;
                 }
             }
