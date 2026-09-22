@@ -47,13 +47,14 @@ public class InswErpService {
             logger.warn("Stored Procedure dbo.SP_INSW_GetErpData not available or failed: {}. Falling back to direct OPENQUERY.", e.getMessage());
         }
 
-        // 2. Direct OPENQUERY fallback using linked server [192.168.70.115_tsiiplan]
+        // 2. Direct OPENQUERY fallback using dynamically resolved linked server
         String categoryFilter = buildCategoryFilter(category);
         String fromStr = LocalDate.parse(targetDateStr).minusDays(1).toString() + " 22:00:00";
         String toStr = targetDateStr + " 22:00:00";
+        String linkedServer = resolveLinkedServer();
 
         String openQuerySql = String.format(
-            "SELECT * FROM OPENQUERY([192.168.70.115_tsiiplan], '" +
+            "SELECT * FROM OPENQUERY(" + linkedServer + ", '" +
             "    SELECT " +
             "        o.REFERENCEID                                       AS nomorDokKegiatan, " +
             "        CONVERT(VARCHAR(19), DATEADD(hour, 7, t.MODIFIEDDATETIME), 120) AS thoiGianThucTe, " +
@@ -69,7 +70,7 @@ public class InswErpService {
             "            ELSE CAST(o.REFERENCECATEGORY AS VARCHAR(10)) " +
             "        END                                                 AS loaiGiaoDichAX, " +
             "        t.ITEMID                                            AS kdBarang, " +
-            "        ISNULL(i.ECCITEMCUSTOMNAME, i.NAMEALIAS)            AS uraianBarang, " +
+            "        COALESCE(NULLIF(tr.NAME, ''''), NULLIF(tr.DESCRIPTION, ''''), NULLIF(i.NAMEALIAS, ''''), t.ITEMID) AS uraianBarang, " +
             "        i.ECCITEMCUSTOMCODE                                 AS hsCode, " +
             "        ABS(t.QTY)                                          AS jumlah, " +
             "        i.ECCITEMCUSTOMUNITID                               AS kdSatuan, " +
@@ -79,6 +80,7 @@ public class InswErpService {
             "    INNER JOIN AXDB.dbo.INVENTTRANSORIGIN o WITH (NOLOCK) ON t.INVENTTRANSORIGIN = o.RECID AND t.DATAAREAID = o.DATAAREAID " +
             "    LEFT JOIN AXDB.dbo.PRODTABLE pt WITH (NOLOCK)         ON pt.PRODID = o.REFERENCEID AND pt.DATAAREAID = o.DATAAREAID " +
             "    LEFT JOIN AXDB.dbo.INVENTTABLE i WITH (NOLOCK)         ON t.ITEMID = i.ITEMID AND t.DATAAREAID = i.DATAAREAID " +
+            "    LEFT JOIN AXDB.dbo.ECORESPRODUCTTRANSLATION tr WITH (NOLOCK) ON tr.PRODUCT = i.PRODUCT AND tr.LANGUAGEID = ''en-US'' " +
             "    LEFT JOIN AXDB.dbo.INVENTDIM d WITH (NOLOCK)           ON t.INVENTDIMID = d.INVENTDIMID AND t.DATAAREAID = d.DATAAREAID " +
             "    WHERE t.DATAAREAID = ''tsi'' " +
             "      AND t.MODIFIEDDATETIME >= ''%s'' " +
@@ -151,5 +153,23 @@ public class InswErpService {
             logger.error("Error executing AXDB ERP query: {}", e.getMessage(), e);
         }
         return new ArrayList<>();
+    }
+
+    private String resolveLinkedServer() {
+        try (Connection conn = dataSource.getConnection();
+             Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery("SELECT name FROM sys.servers WHERE is_linked = 1")) {
+            List<String> names = new ArrayList<>();
+            while (rs.next()) {
+                names.add(rs.getString("name"));
+            }
+            if (names.contains("192.168.70.115_tsiiplan")) {
+                return "[192.168.70.115_tsiiplan]";
+            }
+            if (names.contains("192.168.70.115")) {
+                return "[192.168.70.115]";
+            }
+        } catch (SQLException ignored) {}
+        return "[192.168.70.115]";
     }
 }
