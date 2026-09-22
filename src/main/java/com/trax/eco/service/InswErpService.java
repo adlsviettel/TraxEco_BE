@@ -115,7 +115,7 @@ public class InswErpService {
             case "auxiliary":
                 return "AND o.REFERENCECATEGORY = 3 AND t.STATUSRECEIPT IN (1, 2)";
             case "machinery":
-                return "AND (i.ITEMGROUPID LIKE ''%MESIN%'' OR i.ITEMGROUPID LIKE ''%ASSET%'')";
+                return "AND (i.ITEMID LIKE ''ZFA%'')";
             default:
                 return "";
         }
