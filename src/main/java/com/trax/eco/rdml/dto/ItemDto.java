@@ -100,6 +100,8 @@ public class ItemDto {
         private String liningComposition;
         private BigDecimal fobPrice;
         private Boolean garmentTest;
+        private String technology;
+        private String sampleTagConfig;
     }
 
     @Data

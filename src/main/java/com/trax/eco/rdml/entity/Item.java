@@ -21,7 +21,7 @@ public class Item {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @ManyToOne(fetch = FetchType.EAGER)
+    @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "master_item_id", nullable = true)
     private MasterItem masterItem;
 
@@ -141,22 +141,6 @@ public class Item {
     @Column(name = "qr_code", unique = true, updatable = false,
             columnDefinition = "UNIQUEIDENTIFIER DEFAULT NEWID()")
     private UUID qrCode;
-
-    // Extension Mappings
-    @OneToOne(mappedBy = "item", cascade = CascadeType.ALL, fetch = FetchType.LAZY)
-    private ItemFabric fabric;
-
-    @OneToOne(mappedBy = "item", cascade = CascadeType.ALL, fetch = FetchType.LAZY)
-    private ItemAccessory accessory;
-
-    @OneToOne(mappedBy = "item", cascade = CascadeType.ALL, fetch = FetchType.LAZY)
-    private ItemPattern pattern;
-
-    @OneToOne(mappedBy = "item", cascade = CascadeType.ALL, fetch = FetchType.LAZY)
-    private ItemProduct product;
-
-    @OneToOne(mappedBy = "item", cascade = CascadeType.ALL, fetch = FetchType.LAZY)
-    private ItemCatalog catalog;
 
     @PrePersist
     public void prePersist() {

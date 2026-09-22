@@ -23,11 +23,9 @@ import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.UUID;
+import java.util.*;
 import java.util.stream.Collectors;
+import org.springframework.data.jpa.repository.JpaRepository;
 
 @Service
 @RequiredArgsConstructor
@@ -132,7 +130,7 @@ public class ItemService {
 
         StringBuilder jpql = new StringBuilder("SELECT i FROM Item i");
         if (col != null || kw != null || gc != null || sc != null || sn != null || ss != null) {
-            jpql.append(" LEFT JOIN i.fabric f LEFT JOIN i.accessory a LEFT JOIN i.product p");
+            jpql.append(" LEFT JOIN ItemFabric f ON f.itemId = i.id LEFT JOIN ItemAccessory a ON a.itemId = i.id LEFT JOIN ItemProduct p ON p.itemId = i.id");
         }
         jpql.append(" WHERE i.isDeleted = false");
         Map<String, Object> params = new HashMap<>();
@@ -272,7 +270,7 @@ public class ItemService {
 
         org.springframework.data.domain.Sort sort = org.springframework.data.domain.Sort.by("createdAt").descending();
         Pageable pageable = PageRequest.of(page, size, sort);
-        return new PageImpl<>(paged.stream().map(this::toDto).toList(), pageable, total);
+        return new PageImpl<>(toDtoList(paged), pageable, total);
     }
 
     // ── Get by ID ─────────────────────────────────────────
@@ -294,10 +292,7 @@ public class ItemService {
 
     @Transactional(readOnly = true)
     public List<ItemDto> getChildren(Long parentId) {
-        return itemRepo.findByParentIdAndIsDeletedFalse(parentId)
-                .stream()
-                .map(this::toDto)
-                .collect(Collectors.toList());
+        return toDtoList(itemRepo.findByParentIdAndIsDeletedFalse(parentId));
     }
 
     // ── Create ────────────────────────────────────────────
@@ -366,8 +361,8 @@ public class ItemService {
         
         if (item.getMasterItem() != null) {
             MasterItem master = item.getMasterItem();
-            master.setName(dto.getName());
-            master.setDescription(dto.getDescription());
+            if (dto.getName() != null) master.setName(nullIfBlank(dto.getName()));
+            if (dto.getDescription() != null) master.setDescription(nullIfBlank(dto.getDescription()));
             masterItemRepo.save(master);
         } else {
             if ((dto.getName() != null && !dto.getName().trim().isEmpty()) || 
@@ -595,50 +590,50 @@ public class ItemService {
     // ── Helpers ───────────────────────────────────────────
     private void applyChanges(Item item, ItemDto dto) {
         if (dto.getItemCode() != null) item.setItemCode(dto.getItemCode());
-        item.setName(nullIfBlank(dto.getName()));
-        item.setDescription(nullIfBlank(dto.getDescription()));
+        if (dto.getName() != null) item.setName(nullIfBlank(dto.getName()));
+        if (dto.getDescription() != null) item.setDescription(nullIfBlank(dto.getDescription()));
         String cat = dto.getCategory();
         if ((cat == null || cat.isBlank()) && dto.getAccessory() != null && dto.getAccessory().getSpecification() != null) {
             cat = dto.getAccessory().getSpecification();
         }
-        item.setCategory(nullIfBlank(cat));
-        item.setSupplierName(nullIfBlank(dto.getSupplierName()));
-        item.setOrigin(nullIfBlank(dto.getOrigin()));
-        item.setPrice(dto.getPrice());
+        if (cat != null) item.setCategory(nullIfBlank(cat));
+        if (dto.getSupplierName() != null) item.setSupplierName(nullIfBlank(dto.getSupplierName()));
+        if (dto.getOrigin() != null) item.setOrigin(nullIfBlank(dto.getOrigin()));
+        if (dto.getPrice() != null) item.setPrice(dto.getPrice());
         if (dto.getCurrency() != null) item.setCurrency(dto.getCurrency());
-        item.setPriceUnit(nullIfBlank(dto.getPriceUnit()));
-        item.setMoqMcq(nullIfBlank(dto.getMoqMcq()));
-        item.setMoqMcqUnit(nullIfBlank(dto.getMoqMcqUnit()));
-        item.setMcqSurcharge(dto.getMcqSurcharge());
-        item.setMoqSurcharge(dto.getMoqSurcharge());
-        item.setLeadTime(nullIfBlank(dto.getLeadTime()));
-        item.setSurchargeStr(nullIfBlank(dto.getSurchargeStr()));
-        item.setLeadtimeWithGreige(nullIfBlank(dto.getLeadtimeWithGreige()));
-        item.setLeadtimeWithoutGreige(nullIfBlank(dto.getLeadtimeWithoutGreige()));
-        item.setCustomer(nullIfBlank(dto.getCustomer()));
-        item.setPriceHistory(nullIfBlank(dto.getPriceHistory()));
+        if (dto.getPriceUnit() != null) item.setPriceUnit(nullIfBlank(dto.getPriceUnit()));
+        if (dto.getMoqMcq() != null) item.setMoqMcq(nullIfBlank(dto.getMoqMcq()));
+        if (dto.getMoqMcqUnit() != null) item.setMoqMcqUnit(nullIfBlank(dto.getMoqMcqUnit()));
+        if (dto.getMcqSurcharge() != null) item.setMcqSurcharge(dto.getMcqSurcharge());
+        if (dto.getMoqSurcharge() != null) item.setMoqSurcharge(dto.getMoqSurcharge());
+        if (dto.getLeadTime() != null) item.setLeadTime(nullIfBlank(dto.getLeadTime()));
+        if (dto.getSurchargeStr() != null) item.setSurchargeStr(nullIfBlank(dto.getSurchargeStr()));
+        if (dto.getLeadtimeWithGreige() != null) item.setLeadtimeWithGreige(nullIfBlank(dto.getLeadtimeWithGreige()));
+        if (dto.getLeadtimeWithoutGreige() != null) item.setLeadtimeWithoutGreige(nullIfBlank(dto.getLeadtimeWithoutGreige()));
+        if (dto.getCustomer() != null) item.setCustomer(nullIfBlank(dto.getCustomer()));
+        if (dto.getPriceHistory() != null) item.setPriceHistory(nullIfBlank(dto.getPriceHistory()));
         if (dto.getQuantity() != null) item.setQuantity(dto.getQuantity());
-        item.setQuantityUnit(nullIfBlank(dto.getQuantityUnit()));
-        item.setLocation(nullIfBlank(dto.getLocation()));
-        item.setMainImage(nullIfBlank(dto.getMainImage()));
-        item.setStickerImage(nullIfBlank(dto.getStickerImage()));
-        item.setHolder(nullIfBlank(dto.getHolder()));
-        item.setRemark(nullIfBlank(dto.getRemark()));
+        if (dto.getQuantityUnit() != null) item.setQuantityUnit(nullIfBlank(dto.getQuantityUnit()));
+        if (dto.getLocation() != null) item.setLocation(nullIfBlank(dto.getLocation()));
+        if (dto.getMainImage() != null) item.setMainImage(nullIfBlank(dto.getMainImage()));
+        if (dto.getStickerImage() != null) item.setStickerImage(nullIfBlank(dto.getStickerImage()));
+        if (dto.getHolder() != null) item.setHolder(nullIfBlank(dto.getHolder()));
+        if (dto.getRemark() != null) item.setRemark(nullIfBlank(dto.getRemark()));
     }
 
     private void saveExtensions(Item item, ItemDto dto) {
         if (dto.getFabric() != null || dto.getHasSy() != null) {
             ItemFabric f = fabricRepo.findByItemId(item.getId()).orElse(ItemFabric.builder().item(item).build());
             if (dto.getFabric() != null) {
-                f.setStructure(dto.getFabric().getStructure());
-                f.setFabricName(dto.getFabric().getFabricName());
-                f.setComposition(dto.getFabric().getComposition());
-                f.setCompositionDetail(dto.getFabric().getCompositionDetail());
-                f.setFunction(dto.getFabric().getFunction());
-                f.setTechnology(dto.getFabric().getTechnology());
-                f.setWeightGsm(dto.getFabric().getWeightGsm());
-                f.setCuttableWidth(dto.getFabric().getCuttableWidth());
-                f.setColorName(dto.getFabric().getColorName());
+                if (dto.getFabric().getStructure() != null) f.setStructure(dto.getFabric().getStructure());
+                if (dto.getFabric().getFabricName() != null) f.setFabricName(dto.getFabric().getFabricName());
+                if (dto.getFabric().getComposition() != null) f.setComposition(dto.getFabric().getComposition());
+                if (dto.getFabric().getCompositionDetail() != null) f.setCompositionDetail(dto.getFabric().getCompositionDetail());
+                if (dto.getFabric().getFunction() != null) f.setFunction(dto.getFabric().getFunction());
+                if (dto.getFabric().getTechnology() != null) f.setTechnology(dto.getFabric().getTechnology());
+                if (dto.getFabric().getWeightGsm() != null) f.setWeightGsm(dto.getFabric().getWeightGsm());
+                if (dto.getFabric().getCuttableWidth() != null) f.setCuttableWidth(dto.getFabric().getCuttableWidth());
+                if (dto.getFabric().getColorName() != null) f.setColorName(dto.getFabric().getColorName());
                 if (dto.getFabric().getHasSy() != null) {
                     f.setHasSy(dto.getFabric().getHasSy());
                 }
@@ -660,45 +655,49 @@ public class ItemService {
         if (dto.getAccessory() != null) {
             ItemAccessory a = accessoryRepo.findById(item.getId()).orElse(ItemAccessory.builder().item(item).build());
             String spec = dto.getAccessory().getSpecification() != null ? dto.getAccessory().getSpecification() : item.getCategory();
-            a.setSpecification(nullIfBlank(spec));
-            a.setComposition(dto.getAccessory().getComposition());
-            a.setDescription(dto.getAccessory().getDescription());
-            a.setSize(dto.getAccessory().getSize());
-            a.setColor(dto.getAccessory().getColor());
-            a.setWeightGsm(dto.getAccessory().getWeightGsm());
+            if (spec != null) a.setSpecification(nullIfBlank(spec));
+            if (dto.getAccessory().getComposition() != null) a.setComposition(dto.getAccessory().getComposition());
+            if (dto.getAccessory().getDescription() != null) a.setDescription(dto.getAccessory().getDescription());
+            if (dto.getAccessory().getSize() != null) a.setSize(dto.getAccessory().getSize());
+            if (dto.getAccessory().getColor() != null) a.setColor(dto.getAccessory().getColor());
+            if (dto.getAccessory().getWeightGsm() != null) a.setWeightGsm(dto.getAccessory().getWeightGsm());
             accessoryRepo.save(a);
         }
         if (dto.getPattern() != null) {
             ItemPattern p = patternRepo.findById(item.getId()).orElse(ItemPattern.builder().item(item).build());
-            p.setStyleNo(dto.getPattern().getStyleNo());
-            p.setSize(dto.getPattern().getSize());
-            p.setLocation(dto.getPattern().getLocation());
+            if (dto.getPattern().getStyleNo() != null) p.setStyleNo(dto.getPattern().getStyleNo());
+            if (dto.getPattern().getSize() != null) p.setSize(dto.getPattern().getSize());
+            if (dto.getPattern().getLocation() != null) p.setLocation(dto.getPattern().getLocation());
             patternRepo.save(p);
         }
         if (dto.getProduct() != null) {
             ItemProduct p = productRepo.findById(item.getId()).orElse(ItemProduct.builder().item(item).build());
-            p.setProjectName(dto.getProduct().getProjectName());
-            p.setGarmentCategory(dto.getProduct().getGarmentCategory());
-            p.setSportCategory(dto.getProduct().getSportCategory());
-            p.setStyleNo(dto.getProduct().getStyleNo());
-            p.setStyleName(dto.getProduct().getStyleName());
-            p.setSampleStage(dto.getProduct().getSampleStage());
-            p.setColor(dto.getProduct().getColor());
-            p.setSize(dto.getProduct().getSize());
-            p.setGender(dto.getProduct().getGender());
-            p.setPatternMarker(dto.getProduct().getPatternMarker());
-            p.setAllocation(dto.getProduct().getAllocation());
-            p.setMainComposition(dto.getProduct().getMainComposition());
-            p.setLiningComposition(dto.getProduct().getLiningComposition());
-            p.setFobPrice(dto.getProduct().getFobPrice());
-            p.setGarmentTest(dto.getProduct().getGarmentTest());
+            if (dto.getProduct().getProjectName() != null) p.setProjectName(dto.getProduct().getProjectName());
+            if (dto.getProduct().getGarmentCategory() != null) p.setGarmentCategory(dto.getProduct().getGarmentCategory());
+            if (dto.getProduct().getSportCategory() != null) p.setSportCategory(dto.getProduct().getSportCategory());
+            if (dto.getProduct().getStyleNo() != null) p.setStyleNo(dto.getProduct().getStyleNo());
+            if (dto.getProduct().getStyleName() != null) p.setStyleName(dto.getProduct().getStyleName());
+            if (dto.getProduct().getSampleStage() != null) p.setSampleStage(dto.getProduct().getSampleStage());
+            if (dto.getProduct().getColor() != null) p.setColor(dto.getProduct().getColor());
+            if (dto.getProduct().getSize() != null) p.setSize(dto.getProduct().getSize());
+            if (dto.getProduct().getGender() != null) p.setGender(dto.getProduct().getGender());
+            if (dto.getProduct().getPatternMarker() != null) p.setPatternMarker(dto.getProduct().getPatternMarker());
+            if (dto.getProduct().getAllocation() != null) p.setAllocation(dto.getProduct().getAllocation());
+            if (dto.getProduct().getMainComposition() != null) p.setMainComposition(dto.getProduct().getMainComposition());
+            if (dto.getProduct().getLiningComposition() != null) p.setLiningComposition(dto.getProduct().getLiningComposition());
+            if (dto.getProduct().getFobPrice() != null) p.setFobPrice(dto.getProduct().getFobPrice());
+            if (dto.getProduct().getGarmentTest() != null) p.setGarmentTest(dto.getProduct().getGarmentTest());
+            if (dto.getProduct().getTechnology() != null) p.setTechnology(dto.getProduct().getTechnology());
+            if (dto.getProduct().getSampleTagConfig() != null) {
+                p.setSampleTagConfig(dto.getProduct().getSampleTagConfig());
+            }
             productRepo.save(p);
         }
         if (dto.getCatalog() != null) {
             ItemCatalog c = catalogRepo.findById(item.getId()).orElse(ItemCatalog.builder().item(item).build());
-            c.setCatalogCode(dto.getCatalog().getCatalogCode());
-            c.setCategory(dto.getCatalog().getCategory());
-            c.setDescription(dto.getCatalog().getDescription());
+            if (dto.getCatalog().getCatalogCode() != null) c.setCatalogCode(dto.getCatalog().getCatalogCode());
+            if (dto.getCatalog().getCategory() != null) c.setCategory(dto.getCatalog().getCategory());
+            if (dto.getCatalog().getDescription() != null) c.setDescription(dto.getCatalog().getDescription());
             catalogRepo.save(c);
         }
     }
@@ -785,120 +784,222 @@ public class ItemService {
         }
     }
 
-    private ItemDto toDto(Item item) {
-        ItemDto dto = new ItemDto();
-        dto.setId(item.getId());
-        if (item.getMasterItem() != null) {
-            dto.setMasterItemId(item.getMasterItem().getId());
-            dto.setMasterItemName(item.getMasterItem().getName());
+    private <T, ID> List<T> findInBatches(JpaRepository<T, ID> repo, Collection<ID> ids) {
+        if (ids == null || ids.isEmpty()) return Collections.emptyList();
+        List<ID> idList = new ArrayList<>(ids);
+        List<T> results = new ArrayList<>(ids.size());
+        int batchSize = 1000;
+        for (int i = 0; i < idList.size(); i += batchSize) {
+            List<ID> batch = idList.subList(i, Math.min(i + batchSize, idList.size()));
+            results.addAll(repo.findAllById(batch));
         }
-        dto.setItemType(item.getItemType());
-        dto.setItemCode(item.getItemCode());
-        dto.setName(item.getName());
-        dto.setDescription(item.getDescription());
-        dto.setStickerImage(item.getStickerImage());
-        dto.setMainImage(item.getMainImage());
-        dto.setCategory(item.getCategory());
-        dto.setSupplierName(item.getSupplierName());
-        dto.setOrigin(item.getOrigin());
-        dto.setPrice(item.getPrice());
-        dto.setCurrency(item.getCurrency());
-        dto.setPriceUnit(item.getPriceUnit());
-        dto.setMoqMcq(item.getMoqMcq());
-        dto.setMoqMcqUnit(item.getMoqMcqUnit());
-        dto.setMcqSurcharge(item.getMcqSurcharge());
-        dto.setMoqSurcharge(item.getMoqSurcharge());
-        dto.setLeadTime(item.getLeadTime());
-        dto.setSurchargeStr(item.getSurchargeStr());
-        dto.setLeadtimeWithGreige(item.getLeadtimeWithGreige());
-        dto.setLeadtimeWithoutGreige(item.getLeadtimeWithoutGreige());
-        dto.setCustomer(item.getCustomer());
-        dto.setPriceHistory(item.getPriceHistory());
-        dto.setQuantity(item.getQuantity());
-        dto.setQuantityUnit(item.getQuantityUnit());
-        dto.setLocation(item.getLocation());
-        dto.setHolder(item.getHolder());
-        dto.setRemark(item.getRemark());
-        dto.setIsDeleted(item.getIsDeleted());
-        dto.setCreatedAt(item.getCreatedAt());
-        dto.setUpdatedAt(item.getUpdatedAt());
-        dto.setQrCode(item.getQrCode());
-        dto.setParentId(item.getParentId());
+        return results;
+    }
 
-        Long fabricQueryId = item.getId();
-        if (item.getParentId() != null && "YARDAGE".equals(item.getItemType())) {
-            fabricQueryId = item.getParentId();
+    public List<ItemDto> toDtoList(List<Item> items) {
+        if (items == null || items.isEmpty()) {
+            return Collections.emptyList();
         }
-        fabricRepo.findByItemId(fabricQueryId).ifPresent(f -> {
-            ItemDto.FabricDto fd = new ItemDto.FabricDto();
-            fd.setStructure(f.getStructure());
-            fd.setFabricName(f.getFabricName());
-            fd.setComposition(f.getComposition());
-            fd.setCompositionDetail(f.getCompositionDetail());
-            fd.setFunction(f.getFunction());
-            fd.setTechnology(f.getTechnology());
-            fd.setWeightGsm(f.getWeightGsm());
-            fd.setCuttableWidth(f.getCuttableWidth());
-            fd.setColorName(f.getColorName());
-            fd.setHasSy(f.getHasSy());
-            dto.setFabric(fd);
-            dto.setHasSy(f.getHasSy());
-        });
 
-        accessoryRepo.findById(item.getId()).ifPresentOrElse(a -> {
-            ItemDto.AccessoryDto ad = new ItemDto.AccessoryDto();
-            ad.setSpecification(a.getSpecification() != null && !a.getSpecification().isBlank() ? a.getSpecification() : item.getCategory());
-            ad.setComposition(a.getComposition());
-            ad.setDescription(a.getDescription());
-            ad.setSize(a.getSize());
-            ad.setColor(a.getColor());
-            ad.setWeightGsm(a.getWeightGsm());
-            dto.setAccessory(ad);
-        }, () -> {
-            if ("ACCESSORY".equalsIgnoreCase(item.getItemType()) && item.getCategory() != null && !item.getCategory().isBlank()) {
+        Set<Long> fabricQueryIds = new HashSet<>();
+        Set<Long> accessoryIds = new HashSet<>();
+        Set<Long> patternIds = new HashSet<>();
+        Set<Long> productIds = new HashSet<>();
+        Set<Long> catalogIds = new HashSet<>();
+        Set<Long> yardageParentIds = new HashSet<>();
+
+        for (Item item : items) {
+            String type = item.getItemType() != null ? item.getItemType().toUpperCase() : "";
+            if ("PRODUCT".equals(type)) {
+                productIds.add(item.getId());
+            } else if ("FABRIC".equals(type)) {
+                fabricQueryIds.add(item.getId());
+            } else if ("YARDAGE".equals(type)) {
+                if (item.getParentId() != null) {
+                    fabricQueryIds.add(item.getParentId());
+                    yardageParentIds.add(item.getParentId());
+                } else {
+                    fabricQueryIds.add(item.getId());
+                }
+            } else if ("ACCESSORY".equals(type)) {
+                accessoryIds.add(item.getId());
+            } else if ("PATTERN".equals(type)) {
+                patternIds.add(item.getId());
+            } else if ("CATALOG".equals(type)) {
+                catalogIds.add(item.getId());
+            } else {
+                fabricQueryIds.add(item.getId());
+                accessoryIds.add(item.getId());
+                patternIds.add(item.getId());
+                productIds.add(item.getId());
+                catalogIds.add(item.getId());
+            }
+        }
+
+        Map<Long, ItemFabric> fabricMap = fabricQueryIds.isEmpty() ? Collections.emptyMap() :
+                findInBatches(fabricRepo, fabricQueryIds).stream()
+                        .collect(Collectors.toMap(ItemFabric::getItemId, f -> f, (a, b) -> a));
+
+        Map<Long, ItemAccessory> accessoryMap = accessoryIds.isEmpty() ? Collections.emptyMap() :
+                findInBatches(accessoryRepo, accessoryIds).stream()
+                        .collect(Collectors.toMap(ItemAccessory::getItemId, a -> a, (a, b) -> a));
+
+        Map<Long, ItemPattern> patternMap = patternIds.isEmpty() ? Collections.emptyMap() :
+                findInBatches(patternRepo, patternIds).stream()
+                        .collect(Collectors.toMap(ItemPattern::getItemId, p -> p, (a, b) -> a));
+
+        Map<Long, ItemProduct> productMap = productIds.isEmpty() ? Collections.emptyMap() :
+                findInBatches(productRepo, productIds).stream()
+                        .collect(Collectors.toMap(ItemProduct::getItemId, p -> p, (a, b) -> a));
+
+        Map<Long, ItemCatalog> catalogMap = catalogIds.isEmpty() ? Collections.emptyMap() :
+                findInBatches(catalogRepo, catalogIds).stream()
+                        .collect(Collectors.toMap(ItemCatalog::getItemId, c -> c, (a, b) -> a));
+
+        Map<Long, Item> parentItemMap = yardageParentIds.isEmpty() ? Collections.emptyMap() :
+                findInBatches(itemRepo, yardageParentIds).stream()
+                        .collect(Collectors.toMap(Item::getId, i -> i, (a, b) -> a));
+
+        List<ItemDto> result = new ArrayList<>(items.size());
+        for (Item item : items) {
+            ItemDto dto = new ItemDto();
+            dto.setId(item.getId());
+            if (item.getMasterItem() != null) {
+                dto.setMasterItemId(item.getMasterItem().getId());
+                dto.setMasterItemName(item.getMasterItem().getName());
+            }
+            dto.setItemType(item.getItemType());
+            dto.setItemCode(item.getItemCode());
+            dto.setName(item.getName());
+            dto.setDescription(item.getDescription());
+            dto.setStickerImage(item.getStickerImage());
+            dto.setMainImage(item.getMainImage());
+            dto.setCategory(item.getCategory());
+            dto.setSupplierName(item.getSupplierName());
+            dto.setOrigin(item.getOrigin());
+            dto.setPrice(item.getPrice());
+            dto.setCurrency(item.getCurrency());
+            dto.setPriceUnit(item.getPriceUnit());
+            dto.setMoqMcq(item.getMoqMcq());
+            dto.setMoqMcqUnit(item.getMoqMcqUnit());
+            dto.setMcqSurcharge(item.getMcqSurcharge());
+            dto.setMoqSurcharge(item.getMoqSurcharge());
+            dto.setLeadTime(item.getLeadTime());
+            dto.setSurchargeStr(item.getSurchargeStr());
+            dto.setLeadtimeWithGreige(item.getLeadtimeWithGreige());
+            dto.setLeadtimeWithoutGreige(item.getLeadtimeWithoutGreige());
+            dto.setCustomer(item.getCustomer());
+            dto.setPriceHistory(item.getPriceHistory());
+            dto.setQuantity(item.getQuantity());
+            dto.setQuantityUnit(item.getQuantityUnit());
+            dto.setLocation(item.getLocation());
+            dto.setHolder(item.getHolder());
+            dto.setRemark(item.getRemark());
+            dto.setIsDeleted(item.getIsDeleted());
+            dto.setCreatedAt(item.getCreatedAt());
+            dto.setUpdatedAt(item.getUpdatedAt());
+            dto.setQrCode(item.getQrCode());
+            dto.setParentId(item.getParentId());
+
+            Long fabricQueryId = item.getId();
+            if (item.getParentId() != null && "YARDAGE".equalsIgnoreCase(item.getItemType())) {
+                fabricQueryId = item.getParentId();
+            }
+            ItemFabric f = fabricMap.get(fabricQueryId);
+            if (f != null) {
+                ItemDto.FabricDto fd = new ItemDto.FabricDto();
+                fd.setStructure(f.getStructure());
+                fd.setFabricName(f.getFabricName());
+                fd.setComposition(f.getComposition());
+                fd.setCompositionDetail(f.getCompositionDetail());
+                fd.setFunction(f.getFunction());
+                fd.setTechnology(f.getTechnology());
+                fd.setWeightGsm(f.getWeightGsm());
+                fd.setCuttableWidth(f.getCuttableWidth());
+                fd.setColorName(f.getColorName());
+                fd.setHasSy(f.getHasSy());
+                dto.setFabric(fd);
+                dto.setHasSy(f.getHasSy());
+            }
+
+            if ("YARDAGE".equalsIgnoreCase(item.getItemType()) && (dto.getMainImage() == null || dto.getMainImage().isBlank()) && item.getParentId() != null) {
+                Item parent = parentItemMap.get(item.getParentId());
+                if (parent != null) {
+                    if (dto.getMainImage() == null || dto.getMainImage().isBlank()) {
+                        dto.setMainImage(parent.getMainImage());
+                    }
+                    if (dto.getStickerImage() == null || dto.getStickerImage().isBlank()) {
+                        dto.setStickerImage(parent.getStickerImage());
+                    }
+                }
+            }
+
+            ItemAccessory a = accessoryMap.get(item.getId());
+            if (a != null) {
+                ItemDto.AccessoryDto ad = new ItemDto.AccessoryDto();
+                ad.setSpecification(a.getSpecification() != null && !a.getSpecification().isBlank() ? a.getSpecification() : item.getCategory());
+                ad.setComposition(a.getComposition());
+                ad.setDescription(a.getDescription());
+                ad.setSize(a.getSize());
+                ad.setColor(a.getColor());
+                ad.setWeightGsm(a.getWeightGsm());
+                dto.setAccessory(ad);
+            } else if ("ACCESSORY".equalsIgnoreCase(item.getItemType()) && item.getCategory() != null && !item.getCategory().isBlank()) {
                 ItemDto.AccessoryDto ad = new ItemDto.AccessoryDto();
                 ad.setSpecification(item.getCategory());
                 dto.setAccessory(ad);
             }
-        });
 
-        patternRepo.findById(item.getId()).ifPresent(p -> {
-            ItemDto.PatternDto pd = new ItemDto.PatternDto();
-            pd.setStyleNo(p.getStyleNo());
-            pd.setSize(p.getSize());
-            pd.setLocation(p.getLocation());
-            dto.setPattern(pd);
-        });
+            ItemPattern p = patternMap.get(item.getId());
+            if (p != null) {
+                ItemDto.PatternDto pd = new ItemDto.PatternDto();
+                pd.setStyleNo(p.getStyleNo());
+                pd.setSize(p.getSize());
+                pd.setLocation(p.getLocation());
+                dto.setPattern(pd);
+            }
 
-        productRepo.findById(item.getId()).ifPresent(p -> {
-            ItemDto.ProductDto pd = new ItemDto.ProductDto();
-            pd.setProjectName(p.getProjectName());
-            pd.setGarmentCategory(p.getGarmentCategory());
-            pd.setSportCategory(p.getSportCategory());
-            pd.setStyleNo(p.getStyleNo());
-            pd.setStyleName(p.getStyleName());
-            pd.setSampleStage(p.getSampleStage());
-            pd.setColor(p.getColor());
-            pd.setSize(p.getSize());
-            pd.setGender(p.getGender());
-            pd.setPatternMarker(p.getPatternMarker());
-            pd.setAllocation(p.getAllocation());
-            pd.setMainComposition(p.getMainComposition());
-            pd.setLiningComposition(p.getLiningComposition());
-            pd.setFobPrice(p.getFobPrice());
-            pd.setGarmentTest(p.getGarmentTest());
-            dto.setProduct(pd);
-        });
+            ItemProduct prod = productMap.get(item.getId());
+            if (prod != null) {
+                ItemDto.ProductDto pd = new ItemDto.ProductDto();
+                pd.setProjectName(prod.getProjectName());
+                pd.setGarmentCategory(prod.getGarmentCategory());
+                pd.setSportCategory(prod.getSportCategory());
+                pd.setStyleNo(prod.getStyleNo());
+                pd.setStyleName(prod.getStyleName());
+                pd.setSampleStage(prod.getSampleStage());
+                pd.setColor(prod.getColor());
+                pd.setSize(prod.getSize());
+                pd.setGender(prod.getGender());
+                pd.setPatternMarker(prod.getPatternMarker());
+                pd.setAllocation(prod.getAllocation());
+                pd.setMainComposition(prod.getMainComposition());
+                pd.setLiningComposition(prod.getLiningComposition());
+                pd.setFobPrice(prod.getFobPrice());
+                pd.setGarmentTest(prod.getGarmentTest());
+                pd.setTechnology(prod.getTechnology());
+                pd.setSampleTagConfig(prod.getSampleTagConfig());
+                dto.setProduct(pd);
+            }
 
-        catalogRepo.findById(item.getId()).ifPresent(c -> {
-            ItemDto.CatalogDto cd = new ItemDto.CatalogDto();
-            cd.setCatalogCode(c.getCatalogCode());
-            cd.setCategory(c.getCategory());
-            cd.setDescription(c.getDescription());
-            dto.setCatalog(cd);
-        });
+            ItemCatalog c = catalogMap.get(item.getId());
+            if (c != null) {
+                ItemDto.CatalogDto cd = new ItemDto.CatalogDto();
+                cd.setCatalogCode(c.getCatalogCode());
+                cd.setCategory(c.getCategory());
+                cd.setDescription(c.getDescription());
+                dto.setCatalog(cd);
+            }
 
-        return dto;
+            result.add(dto);
+        }
+        return result;
+    }
+
+    public ItemDto toDto(Item item) {
+        if (item == null) return null;
+        List<ItemDto> list = toDtoList(Collections.singletonList(item));
+        return list.isEmpty() ? null : list.get(0);
     }
 
     private String nullIfBlank(String s) {

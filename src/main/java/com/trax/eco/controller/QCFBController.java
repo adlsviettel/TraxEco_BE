@@ -7,6 +7,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.*;
 import com.trax.eco.payload.request.BulkPassFailRequest;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/qcfb")
@@ -167,5 +168,50 @@ public class QCFBController {
 
         qcfbService.bulkPassFail(request, username, factory);
         return ResponseEntity.ok("Success");
+    }
+
+    /**
+     * GET /api/qcfb/status-update/lots
+     * Tra cứu & chọn Lô vải tiếp nhận (Mục 1)
+     */
+    @GetMapping("/status-update/lots")
+    public ResponseEntity<?> getStatusUpdateLots(
+            @RequestParam(required = false) String po,
+            @RequestParam(required = false) String item,
+            @RequestParam(required = false) String color,
+            @RequestParam(required = false) String supplier,
+            @RequestParam(required = false) String batch,
+            @RequestParam(required = false) String quickSearch
+    ) {
+        return ResponseEntity.ok(qcfbService.getStatusUpdateLots(
+            po, item, color, supplier, batch, quickSearch
+        ));
+    }
+
+    /**
+     * POST /api/qcfb/status-update/save
+     * Cập nhật thông tin QC & Phân bổ sản xuất (Mục 2)
+     */
+    @PostMapping("/status-update/save")
+    public ResponseEntity<?> saveStatusUpdate(@RequestBody Map<String, Object> payload) {
+        UserDetailsImpl user = getCurrentUser();
+        String username = user != null ? user.getUsername() : "User";
+        return ResponseEntity.ok(qcfbService.saveStatusUpdate(payload, username));
+    }
+
+    /**
+     * GET /api/qcfb/status-update/history
+     * Lịch sử duyệt & Cập nhật tình trạng vải (Mục 3)
+     */
+    @GetMapping("/status-update/history")
+    public ResponseEntity<?> getStatusUpdateHistory(
+            @RequestParam(required = false) String fromDate,
+            @RequestParam(required = false) String toDate,
+            @RequestParam(required = false) String po,
+            @RequestParam(required = false) String item,
+            @RequestParam(required = false) String supplier,
+            @RequestParam(required = false) String keyword
+    ) {
+        return ResponseEntity.ok(qcfbService.getStatusUpdateHistory(fromDate, toDate, po, item, supplier, keyword));
     }
 }

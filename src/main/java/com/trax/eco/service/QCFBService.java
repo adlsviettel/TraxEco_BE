@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.trax.eco.payload.request.BulkPassFailRequest;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -630,6 +631,314 @@ public class QCFBService {
             );
         } catch (Exception e) {
             throw new RuntimeException("Error processing bulk pass/fail: " + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * Tra cứu danh sách Lô vải tiếp nhận (Mục 1 - Fabric Status Update)
+     */
+    public List<Map<String, Object>> getStatusUpdateLots(
+            String po, String item, String color, String supplier, String batch, String quickSearch
+    ) {
+        StringBuilder sql = new StringBuilder();
+        List<Object> params = new ArrayList<>();
+
+        boolean hasFilter = (po != null && !po.trim().isEmpty()) ||
+                           (item != null && !item.trim().isEmpty()) ||
+                           (color != null && !color.trim().isEmpty()) ||
+                           (supplier != null && !supplier.trim().isEmpty()) ||
+                           (batch != null && !batch.trim().isEmpty()) ||
+                           (quickSearch != null && !quickSearch.trim().isEmpty());
+
+        sql.append("WITH FilteredPk AS ( \n");
+        sql.append("    SELECT ").append(hasFilter ? "TOP 5000 " : "TOP 3000 ").append(" \n");
+        sql.append("        OrderNumber, RollItem, ColorCode, Color, InvoiceNo, SupCode, BatchNo, Factory, Width, QrCode, ShipLength, SysCreateDate \n");
+        sql.append("    FROM InlineFBWHPkList WITH(NOLOCK) \n");
+        sql.append("    WHERE OrderNumber IS NOT NULL AND RollItem IS NOT NULL \n");
+
+        if (!hasFilter) {
+            sql.append("      AND SysCreateDate >= DATEADD(MONTH, -6, GETDATE()) \n");
+        }
+
+        if (po != null && !po.trim().isEmpty()) {
+            sql.append("      AND OrderNumber LIKE ? \n");
+            params.add("%" + po.trim() + "%");
+        }
+        if (item != null && !item.trim().isEmpty()) {
+            sql.append("      AND RollItem LIKE ? \n");
+            params.add("%" + item.trim() + "%");
+        }
+        if (color != null && !color.trim().isEmpty()) {
+            sql.append("      AND (Color LIKE ? OR ColorCode LIKE ?) \n");
+            params.add("%" + color.trim() + "%");
+            params.add("%" + color.trim() + "%");
+        }
+        if (supplier != null && !supplier.trim().isEmpty()) {
+            sql.append("      AND SupCode LIKE ? \n");
+            params.add("%" + supplier.trim() + "%");
+        }
+        if (batch != null && !batch.trim().isEmpty()) {
+            sql.append("      AND BatchNo LIKE ? \n");
+            params.add("%" + batch.trim() + "%");
+        }
+        if (quickSearch != null && !quickSearch.trim().isEmpty()) {
+            String q = "%" + quickSearch.trim() + "%";
+            sql.append("      AND (OrderNumber LIKE ? OR RollItem LIKE ? OR Color LIKE ? OR InvoiceNo LIKE ? OR SupCode LIKE ? OR BatchNo LIKE ?) \n");
+            params.add(q);
+            params.add(q);
+            params.add(q);
+            params.add(q);
+            params.add(q);
+            params.add(q);
+        }
+
+        sql.append("    ORDER BY SysCreateDate DESC \n");
+        sql.append(") \n");
+
+        sql.append("SELECT TOP 500 \n");
+        sql.append("    pk.OrderNumber AS po, \n");
+        sql.append("    pk.RollItem AS item, \n");
+        sql.append("    ISNULL(pk.ColorCode, '') AS colorCode, \n");
+        sql.append("    ISNULL(pk.Color, '') AS colorName, \n");
+        sql.append("    ISNULL(pk.InvoiceNo, '') AS invoice, \n");
+        sql.append("    ISNULL(pk.SupCode, '') AS supplier, \n");
+        sql.append("    ISNULL(pk.BatchNo, '') AS batch, \n");
+        sql.append("    MAX(pk.Factory) AS factory, \n");
+        sql.append("    MAX(ISNULL(pk.Width, 0)) AS stdWidth, \n");
+        sql.append("    COUNT(pk.QrCode) AS totalRolls, \n");
+        sql.append("    SUM(ISNULL(pk.ShipLength, 0)) AS qtyReceive, \n");
+        sql.append("    SUM(ISNULL(ins.InsptLenght, 0)) AS qtyInspection, \n");
+        sql.append("    AVG(ISNULL(ins.InsptWidthM, ISNULL(pk.Width, 0))) AS actualWidthAvg, \n");
+        sql.append("    MAX(CONVERT(VARCHAR(10), ins.InsptDate, 120)) AS latestInspectDate, \n");
+        sql.append("    CASE WHEN su.Id IS NOT NULL THEN 1 ELSE 0 END AS isProcessed, \n");
+        sql.append("    su.Id AS statusUpdateId, \n");
+        sql.append("    su.DateApprove AS savedDateApprove, \n");
+        sql.append("    su.ActualWidth AS savedActualWidth, \n");
+        sql.append("    su.QtyInspection AS savedQtyInspection, \n");
+        sql.append("    su.JobsJson AS savedJobsJson, \n");
+        sql.append("    su.Remark AS savedRemark \n");
+        sql.append("FROM FilteredPk pk \n");
+        sql.append("LEFT JOIN InlineFBRollInspt ins WITH(NOLOCK) ON pk.QrCode = ins.RollNameID \n");
+        sql.append("LEFT JOIN QCFB_StatusUpdate su WITH(NOLOCK) \n");
+        sql.append("    ON pk.OrderNumber = su.PO \n");
+        sql.append("   AND pk.RollItem = su.Item \n");
+        sql.append("   AND ISNULL(pk.ColorCode, '') = ISNULL(su.ColorCode, '') \n");
+        sql.append("   AND ISNULL(pk.BatchNo, '') = ISNULL(su.Batch, '') \n");
+        sql.append("   AND ISNULL(pk.InvoiceNo, '') = ISNULL(su.Invoice, '') \n");
+        sql.append("GROUP BY \n");
+        sql.append("    pk.OrderNumber, pk.RollItem, pk.ColorCode, pk.Color, pk.InvoiceNo, pk.SupCode, pk.BatchNo, \n");
+        sql.append("    su.Id, su.DateApprove, su.ActualWidth, su.QtyInspection, su.JobsJson, su.Remark \n");
+        sql.append("HAVING SUM(ISNULL(pk.ShipLength, 0)) > 0 \n");
+        sql.append("ORDER BY MAX(pk.SysCreateDate) DESC \n");
+
+        return jdbcTemplate.queryForList(sql.toString(), params.toArray());
+    }
+
+    /**
+     * Cập nhật thông tin QC & Phân bổ sản xuất (Mục 2 - Fabric Status Update)
+     */
+    public Map<String, Object> saveStatusUpdate(Map<String, Object> payload, String username) {
+        Map<String, Object> result = new HashMap<>();
+        try {
+            Object idObj = payload.get("id");
+            Integer id = null;
+            if (idObj instanceof Number) {
+                id = ((Number) idObj).intValue();
+            } else if (idObj instanceof String && !((String) idObj).trim().isEmpty()) {
+                try {
+                    id = Integer.parseInt(((String) idObj).trim());
+                } catch (NumberFormatException ignored) {}
+            }
+
+            String dateApprove = (String) payload.getOrDefault("dateApprove", "");
+            String po = (String) payload.getOrDefault("po", "");
+            String item = (String) payload.getOrDefault("item", "");
+            String colorCode = (String) payload.getOrDefault("colorCode", "");
+            String colorName = (String) payload.getOrDefault("colorName", "");
+            String invoice = (String) payload.getOrDefault("invoice", "");
+            String supplier = (String) payload.getOrDefault("supplier", "");
+            String batch = (String) payload.getOrDefault("batch", "");
+            String remark = (String) payload.getOrDefault("remark", "");
+            String factory = (String) payload.getOrDefault("factory", "");
+
+            Object jobsObj = payload.get("jobs");
+            String jobsJson = "";
+            if (jobsObj != null) {
+                if (jobsObj instanceof String) {
+                    jobsJson = (String) jobsObj;
+                } else {
+                    jobsJson = new ObjectMapper().writeValueAsString(jobsObj);
+                }
+            } else if (payload.get("jobsJson") != null) {
+                jobsJson = payload.get("jobsJson").toString();
+            }
+
+            Double actualWidth = toDouble(payload.get("actualWidth"));
+            Double qtyInspection = toDouble(payload.get("qtyInspection"));
+            Double qtyReceive = toDouble(payload.get("qtyReceive"));
+            Double stdWidth = toDouble(payload.get("stdWidth"));
+            Integer totalRolls = toInteger(payload.get("totalRolls"));
+            if (totalRolls == null || totalRolls <= 0) totalRolls = 1;
+
+            if (po == null || po.trim().isEmpty() || item == null || item.trim().isEmpty()) {
+                result.put("success", false);
+                result.put("message", "Số PO và Mã vải (Item) không được để trống!");
+                return result;
+            }
+
+            if (dateApprove == null || dateApprove.trim().isEmpty()) {
+                dateApprove = new java.text.SimpleDateFormat("yyyy-MM-dd").format(new java.util.Date());
+            }
+
+            // Nếu chưa có Id, kiểm tra xem đã tồn tại bản ghi theo PO + Item + ColorCode + Batch + Invoice chưa
+            if (id == null || id <= 0) {
+                String findSql = "SELECT TOP 1 Id FROM QCFB_StatusUpdate WHERE PO = ? AND Item = ? AND ISNULL(ColorCode, '') = ? AND ISNULL(Batch, '') = ? AND ISNULL(Invoice, '') = ?";
+                List<Map<String, Object>> existing = jdbcTemplate.queryForList(findSql,
+                        po.trim(), item.trim(),
+                        colorCode != null ? colorCode.trim() : "",
+                        batch != null ? batch.trim() : "",
+                        invoice != null ? invoice.trim() : ""
+                );
+                if (!existing.isEmpty()) {
+                    id = ((Number) existing.get(0).get("Id")).intValue();
+                }
+            }
+
+            if (id != null && id > 0) {
+                // UPDATE
+                String updateSql = "UPDATE QCFB_StatusUpdate SET " +
+                        "DateApprove = ?, ActualWidth = ?, QtyInspection = ?, JobsJson = ?, Remark = ?, " +
+                        "ColorCode = ?, ColorName = ?, Supplier = ?, Factory = ?, QtyReceive = ?, StdWidth = ?, TotalRolls = ?, " +
+                        "UpdatedAt = GETDATE() WHERE Id = ?";
+                jdbcTemplate.update(updateSql,
+                        dateApprove.trim(), actualWidth, qtyInspection, jobsJson, remark != null ? remark.trim() : "",
+                        colorCode != null ? colorCode.trim() : "", colorName != null ? colorName.trim() : "",
+                        supplier != null ? supplier.trim() : "", factory != null ? factory.trim() : "",
+                        qtyReceive, stdWidth, totalRolls,
+                        id
+                );
+                result.put("success", true);
+                result.put("message", "Cập nhật thành công!");
+                result.put("id", id);
+            } else {
+                // INSERT
+                String insertSql = "INSERT INTO QCFB_StatusUpdate " +
+                        "(DateApprove, PO, Item, ColorCode, ColorName, Invoice, Supplier, Batch, TotalRolls, QtyReceive, QtyInspection, StdWidth, ActualWidth, JobsJson, Remark, Factory, CreatedBy, CreatedAt, UpdatedAt) " +
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, GETDATE(), GETDATE())";
+                jdbcTemplate.update(insertSql,
+                        dateApprove.trim(), po.trim(), item.trim(),
+                        colorCode != null ? colorCode.trim() : "", colorName != null ? colorName.trim() : "",
+                        invoice != null ? invoice.trim() : "", supplier != null ? supplier.trim() : "",
+                        batch != null ? batch.trim() : "",
+                        totalRolls, qtyReceive, qtyInspection, stdWidth, actualWidth, jobsJson,
+                        remark != null ? remark.trim() : "", factory != null ? factory.trim() : "",
+                        username
+                );
+
+                String getIdSql = "SELECT TOP 1 Id FROM QCFB_StatusUpdate WHERE PO = ? AND Item = ? AND ISNULL(ColorCode, '') = ? AND ISNULL(Batch, '') = ? AND ISNULL(Invoice, '') = ? ORDER BY Id DESC";
+                List<Map<String, Object>> created = jdbcTemplate.queryForList(getIdSql,
+                        po.trim(), item.trim(),
+                        colorCode != null ? colorCode.trim() : "",
+                        batch != null ? batch.trim() : "",
+                        invoice != null ? invoice.trim() : ""
+                );
+                int newId = created.isEmpty() ? 0 : ((Number) created.get(0).get("Id")).intValue();
+
+                result.put("success", true);
+                result.put("message", "Lưu mới thành công!");
+                result.put("id", newId);
+            }
+        } catch (Exception e) {
+            result.put("success", false);
+            result.put("message", "Lỗi lưu dữ liệu: " + e.getMessage());
+        }
+        return result;
+    }
+
+    /**
+     * Lịch sử duyệt & Cập nhật tình trạng vải (Mục 3 - Fabric Status Update)
+     */
+    public List<Map<String, Object>> getStatusUpdateHistory(
+            String fromDate, String toDate, String po, String item, String supplier, String keyword
+    ) {
+        StringBuilder sql = new StringBuilder();
+        List<Object> params = new ArrayList<>();
+
+        sql.append("SELECT \n");
+        sql.append("    su.Id AS id, \n");
+        sql.append("    su.DateApprove AS dateApprove, \n");
+        sql.append("    su.PO AS po, \n");
+        sql.append("    su.Item AS item, \n");
+        sql.append("    ISNULL(su.ColorCode, '') AS colorCode, \n");
+        sql.append("    ISNULL(su.ColorName, '') AS colorName, \n");
+        sql.append("    ISNULL(su.Invoice, '') AS invoice, \n");
+        sql.append("    ISNULL(su.Supplier, '') AS supplier, \n");
+        sql.append("    ISNULL(su.Batch, '') AS batch, \n");
+        sql.append("    ISNULL(su.TotalRolls, 1) AS totalRolls, \n");
+        sql.append("    ISNULL(su.QtyReceive, 0) AS qtyReceive, \n");
+        sql.append("    ISNULL(su.QtyInspection, 0) AS qtyInspection, \n");
+        sql.append("    ISNULL(su.StdWidth, 0) AS stdWidth, \n");
+        sql.append("    ISNULL(su.ActualWidth, 0) AS actualWidth, \n");
+        sql.append("    ISNULL(su.JobsJson, '[]') AS jobsJson, \n");
+        sql.append("    ISNULL(su.Remark, '') AS remark, \n");
+        sql.append("    ISNULL(su.Factory, '') AS factory, \n");
+        sql.append("    ISNULL(su.CreatedBy, '') AS createdBy, \n");
+        sql.append("    CONVERT(VARCHAR(19), su.CreatedAt, 120) AS createdAt, \n");
+        sql.append("    CONVERT(VARCHAR(19), su.UpdatedAt, 120) AS updatedAt \n");
+        sql.append("FROM QCFB_StatusUpdate su WITH(NOLOCK) \n");
+        sql.append("WHERE 1=1 \n");
+
+        if (fromDate != null && !fromDate.trim().isEmpty()) {
+            sql.append("  AND su.DateApprove >= ? \n");
+            params.add(fromDate.trim());
+        }
+        if (toDate != null && !toDate.trim().isEmpty()) {
+            sql.append("  AND su.DateApprove <= ? \n");
+            params.add(toDate.trim());
+        }
+        if (po != null && !po.trim().isEmpty()) {
+            sql.append("  AND su.PO LIKE ? \n");
+            params.add("%" + po.trim() + "%");
+        }
+        if (item != null && !item.trim().isEmpty()) {
+            sql.append("  AND su.Item LIKE ? \n");
+            params.add("%" + item.trim() + "%");
+        }
+        if (supplier != null && !supplier.trim().isEmpty()) {
+            sql.append("  AND su.Supplier = ? \n");
+            params.add(supplier.trim());
+        }
+        if (keyword != null && !keyword.trim().isEmpty()) {
+            String kw = "%" + keyword.trim() + "%";
+            sql.append("  AND (su.ColorName LIKE ? OR su.Invoice LIKE ? OR su.Remark LIKE ? OR su.JobsJson LIKE ?) \n");
+            params.add(kw);
+            params.add(kw);
+            params.add(kw);
+            params.add(kw);
+        }
+
+        sql.append("ORDER BY su.UpdatedAt DESC, su.DateApprove DESC \n");
+
+        return jdbcTemplate.queryForList(sql.toString(), params.toArray());
+    }
+
+    private Double toDouble(Object obj) {
+        if (obj == null) return 0.0;
+        if (obj instanceof Number) return ((Number) obj).doubleValue();
+        try {
+            return Double.parseDouble(obj.toString().trim());
+        } catch (Exception e) {
+            return 0.0;
+        }
+    }
+
+    private Integer toInteger(Object obj) {
+        if (obj == null) return null;
+        if (obj instanceof Number) return ((Number) obj).intValue();
+        try {
+            return Integer.parseInt(obj.toString().trim());
+        } catch (Exception e) {
+            return null;
         }
     }
 }

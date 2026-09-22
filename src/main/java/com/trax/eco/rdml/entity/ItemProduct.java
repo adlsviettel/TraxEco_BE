@@ -66,4 +66,10 @@ public class ItemProduct {
 
     @Column(name = "garment_test")
     private Boolean garmentTest;
+
+    @Column(length = 255)
+    private String technology;
+
+    @Column(name = "sample_tag_config", columnDefinition = "NVARCHAR(MAX)")
+    private String sampleTagConfig;
 }
