@@ -119,12 +119,14 @@ public class WebSecurityConfig {
                     .requestMatchers("/api/rd-items/options").permitAll()
                     .requestMatchers("/api/clinic/medicine-public").permitAll()
                     // QC Inspection APIs & WebSockets
-                    .requestMatchers("/api/qc/**").permitAll()
+                    // /api/qc/** (Stack B - QC Mockup cũ) KHÔNG còn permitAll: có endpoint ghi/xoá dữ liệu kiểm vải → bắt buộc JWT
                     .requestMatchers("/api/qc-accessory/**").permitAll()
                     .requestMatchers("/ws-qc/**").permitAll()
                     // QC Dashboard Public APIs
                     .requestMatchers("/api/qcfb/daily-report").permitAll()
                     .requestMatchers("/api/qcfb/report-defect").permitAll()
+                    .requestMatchers("/api/qcfb/status-update/**").permitAll()
+                    .requestMatchers("/api/qcfb/packing-list/**").permitAll()
                     .anyRequest().authenticated()
             );
 

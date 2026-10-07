@@ -152,8 +152,8 @@ public class InswFileService {
     // ─── Upload file ────────────────────────────────────────────────────────────
     public Map<String, Object> uploadFile(String fileName, byte[] fileBytes, String username, String fileType) {
         try (Connection conn = dataSource.getConnection()) {
-            // Try to get storage path from database first, fallback to application.properties
-            String storagePath = getAppConfig(conn, "FILE_STORAGE_PATH", fileStoragePath);
+            // BE chạy ở đâu thì lưu file tại máy đó theo cấu hình application.properties (mặc định C:/TraxEcoData)
+            String storagePath = fileStoragePath;
             String subfolderFormat = "yyyy" + File.separator + "MM";
 
             // Check duplicate filename
@@ -312,18 +312,85 @@ public class InswFileService {
         return false;
     }
 
+    // ─── Get file for direct view / download ────────────────────────────────────
+    public Map<String, Object> getFileForView(int fileId) {
+        String sql = "SELECT FileName, StoragePath FROM dbo.INSW_ImportedFiles WITH (NOLOCK) WHERE FileId = ? AND IsDeleted = 0";
+        try (Connection conn = dataSource.getConnection();
+             PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setInt(1, fileId);
+            try (ResultSet rs = stmt.executeQuery()) {
+                if (rs.next()) {
+                    String fileName = rs.getString("FileName");
+                    String storagePath = rs.getString("StoragePath");
+
+                    // 1. Direct path check from INSW_ImportedFiles record
+                    if (storagePath != null && !storagePath.isEmpty()) {
+                        File file = new File(storagePath);
+                        if (file.exists() && file.isFile()) {
+                            return Map.of("fileName", fileName, "file", file);
+                        }
+                    }
+
+                    // 2. Configured network storage path from INSW_AppConfig (e.g. \\192.168.1.248\Tu\tsi)
+                    String configStoragePath = getAppConfig(conn, "file_storage_path", null);
+                    if (configStoragePath != null && !configStoragePath.isBlank()) {
+                        File fallback = findFileInDirectory(new File(configStoragePath), fileName);
+                        if (fallback != null && fallback.exists() && fallback.isFile()) {
+                            return Map.of("fileName", fileName, "file", fallback);
+                        }
+                    }
+
+                    // 3. Configured local storage path from application.properties (e.g. C:\TraxEcoData)
+                    if (fileStoragePath != null && !fileStoragePath.isBlank()) {
+                        File fallback = findFileInDirectory(new File(fileStoragePath), fileName);
+                        if (fallback != null && fallback.exists() && fallback.isFile()) {
+                            return Map.of("fileName", fileName, "file", fallback);
+                        }
+                    }
+
+                    logger.warn("PDF file not found in storage. fileId={}, fileName={}, recordedPath={}", fileId, fileName, storagePath);
+                }
+            }
+        } catch (SQLException e) {
+            logger.error("Error finding file for view fileId={}: {}", fileId, e.getMessage());
+        }
+        return null;
+    }
+
+    private File findFileInDirectory(File dir, String targetName) {
+        return findFileInDirectory(dir, targetName, 0, 4);
+    }
+
+    private File findFileInDirectory(File dir, String targetName, int currentDepth, int maxDepth) {
+        if (dir == null || !dir.exists() || targetName == null || currentDepth > maxDepth) return null;
+        File direct = new File(dir, targetName);
+        if (direct.exists() && direct.isFile()) return direct;
+        File[] files = dir.listFiles();
+        if (files != null) {
+            for (File f : files) {
+                if (f.isDirectory()) {
+                    File found = findFileInDirectory(f, targetName, currentDepth + 1, maxDepth);
+                    if (found != null) return found;
+                } else if (f.getName().equalsIgnoreCase(targetName)) {
+                    return f;
+                }
+            }
+        }
+        return null;
+    }
+
     // ─── Helpers ────────────────────────────────────────────────────────────────
     private String getAppConfig(Connection conn, String key, String defaultVal) throws SQLException {
-        // Try INSW_ApiConfig first (manageable from Settings page), then INSW_AppConfig as fallback
+        // Case-insensitive query to support SQL Server case-sensitive collations (e.g., file_storage_path vs FILE_STORAGE_PATH)
         try (PreparedStatement stmt = conn.prepareStatement(
-                "SELECT ConfigValue FROM dbo.INSW_ApiConfig WHERE ConfigKey = ?")) {
+                "SELECT ConfigValue FROM dbo.INSW_ApiConfig WHERE LOWER(ConfigKey) = LOWER(?)")) {
             stmt.setString(1, key);
             try (ResultSet rs = stmt.executeQuery()) {
                 if (rs.next() && rs.getString(1) != null && !rs.getString(1).isEmpty()) return rs.getString(1);
             }
         } catch (SQLException ignored) {}
         try (PreparedStatement stmt = conn.prepareStatement(
-                "SELECT ConfigValue FROM dbo.INSW_AppConfig WHERE ConfigKey = ?")) {
+                "SELECT ConfigValue FROM dbo.INSW_AppConfig WHERE LOWER(ConfigKey) = LOWER(?)")) {
             stmt.setString(1, key);
             try (ResultSet rs = stmt.executeQuery()) {
                 return rs.next() ? rs.getString(1) : defaultVal;

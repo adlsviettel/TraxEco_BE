@@ -162,12 +162,23 @@ public class InswPushService {
     }
 
     // ─── Audit log ──────────────────────────────────────────────────────────────
-    public List<Map<String, Object>> getAuditLogs() {
-        String sql = "SELECT TOP 500 LogId, Username, Action, EntityType, EntityId, Detail, IpAddress, CreatedAt " +
-                "FROM dbo.INSW_AuditLog WITH (NOLOCK) ORDER BY CreatedAt DESC";
+    public List<Map<String, Object>> getAuditLogs(String fromDate, String toDate) {
+        StringBuilder sql = new StringBuilder("SELECT TOP 500 LogId, Username, Action, EntityType, EntityId, Detail, IpAddress, CreatedAt FROM dbo.INSW_AuditLog WITH (NOLOCK)");
+        List<String> conditions = new ArrayList<>();
+        if (fromDate != null && !fromDate.trim().isEmpty()) {
+            conditions.add("CreatedAt >= '" + fromDate.trim() + " 00:00:00'");
+        }
+        if (toDate != null && !toDate.trim().isEmpty()) {
+            conditions.add("CreatedAt <= '" + toDate.trim() + " 23:59:59'");
+        }
+        if (!conditions.isEmpty()) {
+            sql.append(" WHERE ").append(String.join(" AND ", conditions));
+        }
+        sql.append(" ORDER BY CreatedAt DESC");
+
         List<Map<String, Object>> result = new ArrayList<>();
         try (Connection conn = dataSource.getConnection();
-             PreparedStatement stmt = conn.prepareStatement(sql);
+             PreparedStatement stmt = conn.prepareStatement(sql.toString());
              ResultSet rs = stmt.executeQuery()) {
             while (rs.next()) {
                 Map<String, Object> row = new LinkedHashMap<>();
@@ -185,6 +196,10 @@ public class InswPushService {
             logger.error("Error fetching audit logs: {}", e.getMessage());
         }
         return result;
+    }
+
+    public List<Map<String, Object>> getAuditLogs() {
+        return getAuditLogs(null, null);
     }
 
     // ─── Master Data ────────────────────────────────────────────────────────────

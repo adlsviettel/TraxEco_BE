@@ -344,6 +344,7 @@ public class ItemService {
                 .stickerImage(dto.getStickerImage())
                 .holder(dto.getHolder())
                 .remark(dto.getRemark())
+                .parentId(dto.getParentId())
                 .isDeleted(false)
                 .build();
         item = itemRepo.save(item);
@@ -619,6 +620,7 @@ public class ItemService {
         if (dto.getStickerImage() != null) item.setStickerImage(nullIfBlank(dto.getStickerImage()));
         if (dto.getHolder() != null) item.setHolder(nullIfBlank(dto.getHolder()));
         if (dto.getRemark() != null) item.setRemark(nullIfBlank(dto.getRemark()));
+        if (dto.getParentId() != null) item.setParentId(dto.getParentId());
     }
 
     private void saveExtensions(Item item, ItemDto dto) {

@@ -3,13 +3,20 @@ package com.trax.eco.service;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.trax.eco.payload.request.BulkPassFailRequest;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import com.trax.eco.payload.request.PackingListRollItem;
 
 @Service
 public class QCFBService {
@@ -702,7 +709,8 @@ public class QCFBService {
         sql.append("    ISNULL(pk.Color, '') AS colorName, \n");
         sql.append("    ISNULL(pk.InvoiceNo, '') AS invoice, \n");
         sql.append("    ISNULL(pk.SupCode, '') AS supplier, \n");
-        sql.append("    ISNULL(pk.BatchNo, '') AS batch, \n");
+        sql.append("    COUNT(DISTINCT pk.BatchNo) AS totalBatches, \n");
+        sql.append("    MAX(ISNULL(pk.BatchNo, '')) AS batch, \n");
         sql.append("    MAX(pk.Factory) AS factory, \n");
         sql.append("    MAX(ISNULL(pk.Width, 0)) AS stdWidth, \n");
         sql.append("    COUNT(pk.QrCode) AS totalRolls, \n");
@@ -710,26 +718,81 @@ public class QCFBService {
         sql.append("    SUM(ISNULL(ins.InsptLenght, 0)) AS qtyInspection, \n");
         sql.append("    AVG(ISNULL(ins.InsptWidthM, ISNULL(pk.Width, 0))) AS actualWidthAvg, \n");
         sql.append("    MAX(CONVERT(VARCHAR(10), ins.InsptDate, 120)) AS latestInspectDate, \n");
-        sql.append("    CASE WHEN su.Id IS NOT NULL THEN 1 ELSE 0 END AS isProcessed, \n");
-        sql.append("    su.Id AS statusUpdateId, \n");
-        sql.append("    su.DateApprove AS savedDateApprove, \n");
-        sql.append("    su.ActualWidth AS savedActualWidth, \n");
-        sql.append("    su.QtyInspection AS savedQtyInspection, \n");
-        sql.append("    su.JobsJson AS savedJobsJson, \n");
-        sql.append("    su.Remark AS savedRemark \n");
+        sql.append("    MAX(CASE WHEN su.Id IS NOT NULL THEN 1 ELSE 0 END) AS isProcessed, \n");
+        sql.append("    MAX(su.Id) AS statusUpdateId, \n");
+        sql.append("    MAX(su.DateApprove) AS savedDateApprove, \n");
+        sql.append("    MAX(su.ActualWidth) AS savedActualWidth, \n");
+        sql.append("    MAX(su.QtyInspection) AS savedQtyInspection, \n");
+        sql.append("    MAX(su.JobsJson) AS savedJobsJson, \n");
+        sql.append("    MAX(su.Remark) AS savedRemark \n");
         sql.append("FROM FilteredPk pk \n");
         sql.append("LEFT JOIN InlineFBRollInspt ins WITH(NOLOCK) ON pk.QrCode = ins.RollNameID \n");
         sql.append("LEFT JOIN QCFB_StatusUpdate su WITH(NOLOCK) \n");
         sql.append("    ON pk.OrderNumber = su.PO \n");
         sql.append("   AND pk.RollItem = su.Item \n");
         sql.append("   AND ISNULL(pk.ColorCode, '') = ISNULL(su.ColorCode, '') \n");
-        sql.append("   AND ISNULL(pk.BatchNo, '') = ISNULL(su.Batch, '') \n");
         sql.append("   AND ISNULL(pk.InvoiceNo, '') = ISNULL(su.Invoice, '') \n");
         sql.append("GROUP BY \n");
-        sql.append("    pk.OrderNumber, pk.RollItem, pk.ColorCode, pk.Color, pk.InvoiceNo, pk.SupCode, pk.BatchNo, \n");
-        sql.append("    su.Id, su.DateApprove, su.ActualWidth, su.QtyInspection, su.JobsJson, su.Remark \n");
+        sql.append("    pk.OrderNumber, pk.RollItem, pk.ColorCode, pk.Color, pk.InvoiceNo, pk.SupCode \n");
         sql.append("HAVING SUM(ISNULL(pk.ShipLength, 0)) > 0 \n");
         sql.append("ORDER BY MAX(pk.SysCreateDate) DESC \n");
+
+        return jdbcTemplate.queryForList(sql.toString(), params.toArray());
+    }
+
+    /**
+     * Tra cứu danh sách các cuộn vải chi tiết thuộc Lô (Phục vụ phân bổ Group tại Mục 2)
+     */
+    public List<Map<String, Object>> getLotRolls(
+            String po, String item, String colorCode, String colorName, String batch, String invoice
+    ) {
+        if (po == null || po.trim().isEmpty() || item == null || item.trim().isEmpty()) {
+            return new ArrayList<>();
+        }
+
+        StringBuilder sql = new StringBuilder();
+        List<Object> params = new ArrayList<>();
+
+        sql.append("SELECT \n");
+        sql.append("    pk.RollNo AS rollNo, \n");
+        sql.append("    pk.QrCode AS qrCode, \n");
+        sql.append("    ISNULL(CAST(pk.ShipLength AS FLOAT), 0) AS shipLength, \n");
+        sql.append("    ISNULL(pk.Width, '') AS width, \n");
+        sql.append("    ISNULL(pk.BatchNo, '') AS batchNo, \n");
+        sql.append("    ISNULL(pk.InvoiceNo, '') AS invoiceNo, \n");
+        sql.append("    ISNULL(pk.ColorCode, '') AS colorCode, \n");
+        sql.append("    ISNULL(pk.Color, '') AS colorName, \n");
+        sql.append("    ins.InsptReslt AS insptResult, \n");
+        sql.append("    ins.InsptLenght AS insptLength, \n");
+        sql.append("    CONVERT(VARCHAR(10), ins.InsptDate, 120) AS inspectDate \n");
+        sql.append("FROM InlineFBWHPkList pk WITH(NOLOCK) \n");
+        sql.append("LEFT JOIN InlineFBRollInspt ins WITH(NOLOCK) ON pk.QrCode = ins.RollNameID \n");
+        sql.append("WHERE pk.OrderNumber = ? AND pk.RollItem = ? \n");
+        params.add(po.trim());
+        params.add(item.trim());
+
+        if (colorCode != null && !colorCode.trim().isEmpty()) {
+            sql.append("  AND (pk.ColorCode = ? OR pk.Color LIKE ?) \n");
+            params.add(colorCode.trim());
+            params.add("%" + colorCode.trim() + "%");
+        } else if (colorName != null && !colorName.trim().isEmpty()) {
+            sql.append("  AND pk.Color LIKE ? \n");
+            params.add("%" + colorName.trim() + "%");
+        }
+
+        if (batch != null && !batch.trim().isEmpty()) {
+            sql.append("  AND ISNULL(pk.BatchNo, '') = ? \n");
+            params.add(batch.trim());
+        }
+
+        if (invoice != null && !invoice.trim().isEmpty()) {
+            sql.append("  AND ISNULL(pk.InvoiceNo, '') = ? \n");
+            params.add(invoice.trim());
+        }
+
+        sql.append("ORDER BY \n");
+        sql.append("    CASE WHEN ISNUMERIC(pk.RollNo) = 1 THEN CAST(pk.RollNo AS INT) ELSE 999999 END, \n");
+        sql.append("    pk.RollNo \n");
 
         return jdbcTemplate.queryForList(sql.toString(), params.toArray());
     }
@@ -790,64 +853,84 @@ public class QCFBService {
                 dateApprove = new java.text.SimpleDateFormat("yyyy-MM-dd").format(new java.util.Date());
             }
 
-            // Nếu chưa có Id, kiểm tra xem đã tồn tại bản ghi theo PO + Item + ColorCode + Batch + Invoice chưa
-            if (id == null || id <= 0) {
-                String findSql = "SELECT TOP 1 Id FROM QCFB_StatusUpdate WHERE PO = ? AND Item = ? AND ISNULL(ColorCode, '') = ? AND ISNULL(Batch, '') = ? AND ISNULL(Invoice, '') = ?";
-                List<Map<String, Object>> existing = jdbcTemplate.queryForList(findSql,
-                        po.trim(), item.trim(),
-                        colorCode != null ? colorCode.trim() : "",
-                        batch != null ? batch.trim() : "",
-                        invoice != null ? invoice.trim() : ""
-                );
-                if (!existing.isEmpty()) {
-                    id = ((Number) existing.get(0).get("Id")).intValue();
+            List<String> batchList = new ArrayList<>();
+            Object batchesObj = payload.get("batches");
+            if (batchesObj instanceof List) {
+                for (Object b : (List<?>) batchesObj) {
+                    if (b != null && !b.toString().trim().isEmpty()) {
+                        batchList.add(b.toString().trim());
+                    }
+                }
+            } else if (batch != null && !batch.trim().isEmpty()) {
+                for (String b : batch.split("[,;]+")) {
+                    if (!b.trim().isEmpty()) batchList.add(b.trim());
+                }
+            }
+            if (batchList.isEmpty()) {
+                batchList.add("");
+            }
+
+            int lastId = 0;
+            for (String bItem : batchList) {
+                Integer recordId = id;
+                if (recordId == null || recordId <= 0 || batchList.size() > 1) {
+                    String findSql = "SELECT TOP 1 Id FROM QCFB_StatusUpdate WHERE PO = ? AND Item = ? AND ISNULL(ColorCode, '') = ? AND ISNULL(Batch, '') = ? AND ISNULL(Invoice, '') = ?";
+                    List<Map<String, Object>> existing = jdbcTemplate.queryForList(findSql,
+                            po.trim(), item.trim(),
+                            colorCode != null ? colorCode.trim() : "",
+                            bItem,
+                            invoice != null ? invoice.trim() : ""
+                    );
+                    if (!existing.isEmpty()) {
+                        recordId = ((Number) existing.get(0).get("Id")).intValue();
+                    } else {
+                        recordId = null;
+                    }
+                }
+
+                if (recordId != null && recordId > 0) {
+                    // UPDATE
+                    String updateSql = "UPDATE QCFB_StatusUpdate SET " +
+                            "DateApprove = ?, ActualWidth = ?, QtyInspection = ?, JobsJson = ?, Remark = ?, " +
+                            "ColorCode = ?, ColorName = ?, Supplier = ?, Factory = ?, QtyReceive = ?, StdWidth = ?, TotalRolls = ?, " +
+                            "UpdatedAt = GETDATE() WHERE Id = ?";
+                    jdbcTemplate.update(updateSql,
+                            dateApprove.trim(), actualWidth, qtyInspection, jobsJson, remark != null ? remark.trim() : "",
+                            colorCode != null ? colorCode.trim() : "", colorName != null ? colorName.trim() : "",
+                            supplier != null ? supplier.trim() : "", factory != null ? factory.trim() : "",
+                            qtyReceive, stdWidth, totalRolls,
+                            recordId
+                    );
+                    lastId = recordId;
+                } else {
+                    // INSERT
+                    String insertSql = "INSERT INTO QCFB_StatusUpdate " +
+                            "(DateApprove, PO, Item, ColorCode, ColorName, Invoice, Supplier, Batch, TotalRolls, QtyReceive, QtyInspection, StdWidth, ActualWidth, JobsJson, Remark, Factory, CreatedBy, CreatedAt, UpdatedAt) " +
+                            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, GETDATE(), GETDATE())";
+                    jdbcTemplate.update(insertSql,
+                            dateApprove.trim(), po.trim(), item.trim(),
+                            colorCode != null ? colorCode.trim() : "", colorName != null ? colorName.trim() : "",
+                            invoice != null ? invoice.trim() : "", supplier != null ? supplier.trim() : "",
+                            bItem,
+                            totalRolls, qtyReceive, qtyInspection, stdWidth, actualWidth, jobsJson,
+                            remark != null ? remark.trim() : "", factory != null ? factory.trim() : "",
+                            username
+                    );
+
+                    String getIdSql = "SELECT TOP 1 Id FROM QCFB_StatusUpdate WHERE PO = ? AND Item = ? AND ISNULL(ColorCode, '') = ? AND ISNULL(Batch, '') = ? AND ISNULL(Invoice, '') = ? ORDER BY Id DESC";
+                    List<Map<String, Object>> created = jdbcTemplate.queryForList(getIdSql,
+                            po.trim(), item.trim(),
+                            colorCode != null ? colorCode.trim() : "",
+                            bItem,
+                            invoice != null ? invoice.trim() : ""
+                    );
+                    lastId = created.isEmpty() ? 0 : ((Number) created.get(0).get("Id")).intValue();
                 }
             }
 
-            if (id != null && id > 0) {
-                // UPDATE
-                String updateSql = "UPDATE QCFB_StatusUpdate SET " +
-                        "DateApprove = ?, ActualWidth = ?, QtyInspection = ?, JobsJson = ?, Remark = ?, " +
-                        "ColorCode = ?, ColorName = ?, Supplier = ?, Factory = ?, QtyReceive = ?, StdWidth = ?, TotalRolls = ?, " +
-                        "UpdatedAt = GETDATE() WHERE Id = ?";
-                jdbcTemplate.update(updateSql,
-                        dateApprove.trim(), actualWidth, qtyInspection, jobsJson, remark != null ? remark.trim() : "",
-                        colorCode != null ? colorCode.trim() : "", colorName != null ? colorName.trim() : "",
-                        supplier != null ? supplier.trim() : "", factory != null ? factory.trim() : "",
-                        qtyReceive, stdWidth, totalRolls,
-                        id
-                );
-                result.put("success", true);
-                result.put("message", "Cập nhật thành công!");
-                result.put("id", id);
-            } else {
-                // INSERT
-                String insertSql = "INSERT INTO QCFB_StatusUpdate " +
-                        "(DateApprove, PO, Item, ColorCode, ColorName, Invoice, Supplier, Batch, TotalRolls, QtyReceive, QtyInspection, StdWidth, ActualWidth, JobsJson, Remark, Factory, CreatedBy, CreatedAt, UpdatedAt) " +
-                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, GETDATE(), GETDATE())";
-                jdbcTemplate.update(insertSql,
-                        dateApprove.trim(), po.trim(), item.trim(),
-                        colorCode != null ? colorCode.trim() : "", colorName != null ? colorName.trim() : "",
-                        invoice != null ? invoice.trim() : "", supplier != null ? supplier.trim() : "",
-                        batch != null ? batch.trim() : "",
-                        totalRolls, qtyReceive, qtyInspection, stdWidth, actualWidth, jobsJson,
-                        remark != null ? remark.trim() : "", factory != null ? factory.trim() : "",
-                        username
-                );
-
-                String getIdSql = "SELECT TOP 1 Id FROM QCFB_StatusUpdate WHERE PO = ? AND Item = ? AND ISNULL(ColorCode, '') = ? AND ISNULL(Batch, '') = ? AND ISNULL(Invoice, '') = ? ORDER BY Id DESC";
-                List<Map<String, Object>> created = jdbcTemplate.queryForList(getIdSql,
-                        po.trim(), item.trim(),
-                        colorCode != null ? colorCode.trim() : "",
-                        batch != null ? batch.trim() : "",
-                        invoice != null ? invoice.trim() : ""
-                );
-                int newId = created.isEmpty() ? 0 : ((Number) created.get(0).get("Id")).intValue();
-
-                result.put("success", true);
-                result.put("message", "Lưu mới thành công!");
-                result.put("id", newId);
-            }
+            result.put("success", true);
+            result.put("message", "Lưu thành công!");
+            result.put("id", lastId);
         } catch (Exception e) {
             result.put("success", false);
             result.put("message", "Lỗi lưu dữ liệu: " + e.getMessage());
@@ -940,5 +1023,334 @@ public class QCFBService {
         } catch (Exception e) {
             return null;
         }
+    }
+
+    /**
+     * Tra cứu thông tin PO, Item và cột Remarks theo PO, Item, ColorCode, ColorName, Invoice, Batch
+     */
+    public Map<String, Object> getRemarkAndJobs(
+            String po, String item, String colorCode, String colorName, String invoice, String batch
+    ) {
+        return getRemarkAndJobs(po, item, colorCode, colorName, invoice, batch, null);
+    }
+
+    /**
+     * Tra cứu thông tin PO, Item và cột Remarks theo PO, Item, ColorCode, ColorName, Invoice, Batch
+     */
+    public Map<String, Object> getRemarkAndJobs(
+            String po, String item, String colorCode, String colorName, String invoice, String batch, String rollNo
+    ) {
+        Map<String, Object> result = new HashMap<>();
+
+        if (po == null || po.trim().isEmpty() || item == null || item.trim().isEmpty()) {
+            result.put("found", false);
+            result.put("message", "PO và Item là 2 tham số bắt buộc!");
+            result.put("remarks", null);
+            return result;
+        }
+
+        StringBuilder sql = new StringBuilder();
+        List<Object> params = new ArrayList<>();
+
+        sql.append("SELECT TOP 1 \n");
+        sql.append("    Id, PO, Item, ColorCode, ColorName, Invoice, Batch, Supplier, \n");
+        sql.append("    DateApprove, ActualWidth, QtyReceive, QtyInspection, StdWidth, \n");
+        sql.append("    Remark, CreatedAt, UpdatedAt \n");
+        sql.append("FROM QCFB_StatusUpdate WITH(NOLOCK) \n");
+        sql.append("WHERE PO = ? AND Item = ? \n");
+        params.add(po.trim());
+        params.add(item.trim());
+
+        if (colorCode != null && !colorCode.trim().isEmpty()) {
+            sql.append("  AND (ISNULL(ColorCode, '') = ? OR ColorCode LIKE ?) \n");
+            params.add(colorCode.trim());
+            params.add("%" + colorCode.trim() + "%");
+        }
+        if (colorName != null && !colorName.trim().isEmpty()) {
+            sql.append("  AND (ISNULL(ColorName, '') = ? OR ColorName LIKE ?) \n");
+            params.add(colorName.trim());
+            params.add("%" + colorName.trim() + "%");
+        }
+        if (invoice != null && !invoice.trim().isEmpty()) {
+            sql.append("  AND ISNULL(Invoice, '') = ? \n");
+            params.add(invoice.trim());
+        }
+        if (batch != null && !batch.trim().isEmpty()) {
+            sql.append("  AND ISNULL(Batch, '') = ? \n");
+            params.add(batch.trim());
+        }
+        sql.append("ORDER BY UpdatedAt DESC, Id DESC \n");
+
+        List<Map<String, Object>> list = jdbcTemplate.queryForList(sql.toString(), params.toArray());
+
+        if (!list.isEmpty()) {
+            populateStatusUpdateResult(result, list.get(0));
+        } else {
+            // Fallback tìm kiếm linh hoạt theo PO + Item nếu các thuộc tính phụ không khớp hoàn toàn
+            String fallbackSql = "SELECT TOP 1 Id, PO, Item, ColorCode, ColorName, Invoice, Batch, Supplier, " +
+                    "DateApprove, ActualWidth, QtyReceive, QtyInspection, StdWidth, Remark " +
+                    "FROM QCFB_StatusUpdate WITH(NOLOCK) WHERE PO = ? AND Item = ? ORDER BY UpdatedAt DESC, Id DESC";
+            List<Map<String, Object>> fallbackList = jdbcTemplate.queryForList(fallbackSql, po.trim(), item.trim());
+            if (!fallbackList.isEmpty()) {
+                populateStatusUpdateResult(result, fallbackList.get(0));
+                result.put("isPartialMatch", true);
+            } else {
+                result.put("found", false);
+                result.put("message", "Không tìm thấy dữ liệu khớp với thông tin PO: " + po + ", Item: " + item);
+                result.put("po", po);
+                result.put("item", item);
+                result.put("remarks", null);
+            }
+        }
+
+        return result;
+    }
+
+    /**
+     * Điền thông tin cơ bản của Lô vải và cột Remarks
+     */
+    private void populateStatusUpdateResult(Map<String, Object> result, Map<String, Object> row) {
+        String remarks = row.get("Remark") != null ? row.get("Remark").toString() : "";
+
+        result.put("found", true);
+        result.put("id", row.get("Id"));
+        result.put("po", row.get("PO"));
+        result.put("item", row.get("Item"));
+        result.put("colorCode", row.get("ColorCode"));
+        result.put("colorName", row.get("ColorName"));
+        result.put("invoice", row.get("Invoice"));
+        result.put("batch", row.get("Batch"));
+        result.put("supplier", row.get("Supplier"));
+        result.put("dateApprove", row.get("DateApprove"));
+        result.put("qtyReceive", row.get("QtyReceive"));
+        result.put("qtyInspection", row.get("QtyInspection"));
+        result.put("stdWidth", row.get("StdWidth"));
+        result.put("actualWidth", row.get("ActualWidth"));
+        result.put("remarks", remarks);
+    }
+
+    /**
+     * Bulk insert multiple rolls into InlineFBWHPkList with deduplication check.
+     * Silently skips duplicates (both internal duplicates in request and existing records in DB).
+     * Returns: Map with "success" (boolean) and "message" (String).
+     */
+    public Map<String, Object> insertBulkPackingList(List<PackingListRollItem> rawItems, String defaultFactory, String defaultCreatedBy) {
+        Map<String, Object> response = new HashMap<>();
+        if (rawItems == null || rawItems.isEmpty()) {
+            response.put("success", true);
+            response.put("message", "Thành công");
+            return response;
+        }
+
+        try {
+            // 1. In-memory deduplication & normalization
+            Set<String> seenQrs = new HashSet<>();
+            Set<String> seenCompositeKeys = new HashSet<>();
+            List<PackingListRollItem> uniqueInputList = new ArrayList<>();
+
+            for (PackingListRollItem item : rawItems) {
+                if (item == null) continue;
+
+                // Inherit default factory and createdBy if missing
+                if ((item.getFactory() == null || item.getFactory().trim().isEmpty()) && defaultFactory != null) {
+                    item.setFactory(defaultFactory.trim());
+                }
+                if ((item.getCreatedBy() == null || item.getCreatedBy().trim().isEmpty()) && defaultCreatedBy != null) {
+                    item.setCreatedBy(defaultCreatedBy.trim());
+                }
+
+                String qr = cleanStr(item.getQrCode());
+                String po = cleanStr(item.getOrderNumber());
+                String inv = cleanStr(item.getInvoiceNo());
+                String rollItem = cleanStr(item.getRollItem());
+                String batch = cleanStr(item.getBatchNo());
+                String rollNo = cleanStr(item.getRollNo());
+
+                // Skip if both QR and composite key are missing
+                if (qr.isEmpty() && (po.isEmpty() || rollNo.isEmpty())) {
+                    continue;
+                }
+
+                // Check in-memory QR duplicate
+                if (!qr.isEmpty()) {
+                    if (seenQrs.contains(qr.toUpperCase())) {
+                        continue; // Duplicate within payload, skip
+                    }
+                    seenQrs.add(qr.toUpperCase());
+                }
+
+                // Check in-memory Composite Key duplicate
+                String compKey = buildCompositeKey(po, inv, rollItem, batch, rollNo);
+                if (!compKey.isEmpty()) {
+                    if (seenCompositeKeys.contains(compKey)) {
+                        continue; // Duplicate within payload, skip
+                    }
+                    seenCompositeKeys.add(compKey);
+                }
+
+                uniqueInputList.add(item);
+            }
+
+            if (uniqueInputList.isEmpty()) {
+                response.put("success", true);
+                response.put("message", "Thành công");
+                return response;
+            }
+
+            // 2. Query database to find existing QrCodes
+            Set<String> existingQrsInDb = new HashSet<>();
+            List<String> qrListToCheck = new ArrayList<>();
+            for (PackingListRollItem it : uniqueInputList) {
+                String qr = cleanStr(it.getQrCode());
+                if (!qr.isEmpty()) {
+                    qrListToCheck.add(qr);
+                }
+            }
+
+            // Chunk QR checking in batches of 500 to avoid SQL parameter limit
+            int chunkSize = 500;
+            for (int i = 0; i < qrListToCheck.size(); i += chunkSize) {
+                List<String> subList = qrListToCheck.subList(i, Math.min(i + chunkSize, qrListToCheck.size()));
+                String inSql = String.join(",", Collections.nCopies(subList.size(), "?"));
+                String checkSql = "SELECT DISTINCT QrCode FROM dbo.InlineFBWHPkList WITH (NOLOCK) WHERE QrCode IN (" + inSql + ")";
+                List<String> found = jdbcTemplate.query(checkSql, (rs, rowNum) -> rs.getString("QrCode"), subList.toArray());
+                for (String f : found) {
+                    if (f != null) existingQrsInDb.add(f.trim().toUpperCase());
+                }
+            }
+
+            // 3. Query database to find existing Composite Keys
+            Set<String> existingCompositeKeysInDb = new HashSet<>();
+            Set<String> uniqueInvoices = new HashSet<>();
+            for (PackingListRollItem it : uniqueInputList) {
+                String inv = cleanStr(it.getInvoiceNo());
+                if (!inv.isEmpty()) {
+                    uniqueInvoices.add(inv);
+                }
+            }
+
+            if (!uniqueInvoices.isEmpty()) {
+                List<String> invList = new ArrayList<>(uniqueInvoices);
+                for (int i = 0; i < invList.size(); i += chunkSize) {
+                    List<String> subInvs = invList.subList(i, Math.min(i + chunkSize, invList.size()));
+                    String inSql = String.join(",", Collections.nCopies(subInvs.size(), "?"));
+                    String checkSql = "SELECT OrderNumber, InvoiceNo, RollItem, ISNULL(BatchNo, '') AS BatchNo, RollNo " +
+                                      "FROM dbo.InlineFBWHPkList WITH (NOLOCK) " +
+                                      "WHERE InvoiceNo IN (" + inSql + ")";
+                    jdbcTemplate.query(checkSql, rs -> {
+                        String rPo = cleanStr(rs.getString("OrderNumber"));
+                        String rInv = cleanStr(rs.getString("InvoiceNo"));
+                        String rItem = cleanStr(rs.getString("RollItem"));
+                        String rBatch = cleanStr(rs.getString("BatchNo"));
+                        String rRollNo = cleanStr(rs.getString("RollNo"));
+                        existingCompositeKeysInDb.add(buildCompositeKey(rPo, rInv, rItem, rBatch, rRollNo));
+                    }, subInvs.toArray());
+                }
+            }
+
+            // 4. Filter toInsert list
+            List<PackingListRollItem> toInsert = new ArrayList<>();
+            for (PackingListRollItem it : uniqueInputList) {
+                String qr = cleanStr(it.getQrCode());
+                if (!qr.isEmpty() && existingQrsInDb.contains(qr.toUpperCase())) {
+                    continue; // Skip DB duplicate by QrCode
+                }
+
+                String compKey = buildCompositeKey(
+                    cleanStr(it.getOrderNumber()),
+                    cleanStr(it.getInvoiceNo()),
+                    cleanStr(it.getRollItem()),
+                    cleanStr(it.getBatchNo()),
+                    cleanStr(it.getRollNo())
+                );
+                if (!compKey.isEmpty() && existingCompositeKeysInDb.contains(compKey)) {
+                    continue; // Skip DB duplicate by composite key
+                }
+
+                toInsert.add(it);
+            }
+
+            // 5. Perform batch insert if there are new items
+            if (!toInsert.isEmpty()) {
+                String insertSql = "INSERT INTO dbo.InlineFBWHPkList (" +
+                        "OrderNumber, SupCode, InvoiceNo, InvoiceDate, QrCode, RollItem, " +
+                        "Color, ColorCode, BatchNo, RollNo, ShipLength, NW, GW, " +
+                        "OrderNoFac, Factory, CreatedBy, SysCreateDate, Width, Qc, " +
+                        "PrintStt, TranferSupp, NumPrint, BarCode, Customer, Invoice2, " +
+                        "Remark2, T2Code, MaterialDescription, Location" +
+                        ") VALUES (" +
+                        "?, ?, ?, ?, ?, ?, " +
+                        "?, ?, ?, ?, ?, ?, ?, " +
+                        "?, ?, ?, GETDATE(), ?, ?, " +
+                        "?, ?, ?, ?, ?, ?, " +
+                        "?, ?, ?, ?" +
+                        ")";
+
+                jdbcTemplate.batchUpdate(insertSql, toInsert, 200, (ps, item) -> {
+                    ps.setString(1, item.getOrderNumber());
+                    ps.setString(2, item.getSupCode());
+                    ps.setString(3, item.getInvoiceNo());
+                    ps.setString(4, item.getInvoiceDate());
+                    ps.setString(5, item.getQrCode());
+                    ps.setString(6, item.getRollItem());
+                    ps.setString(7, item.getColor());
+                    ps.setString(8, item.getColorCode());
+                    ps.setString(9, item.getBatchNo());
+                    ps.setString(10, item.getRollNo());
+
+                    if (item.getShipLength() != null) ps.setDouble(11, item.getShipLength());
+                    else ps.setNull(11, java.sql.Types.FLOAT);
+
+                    if (item.getNw() != null) ps.setDouble(12, item.getNw());
+                    else ps.setNull(12, java.sql.Types.FLOAT);
+
+                    if (item.getGw() != null) ps.setDouble(13, item.getGw());
+                    else ps.setNull(13, java.sql.Types.FLOAT);
+
+                    ps.setString(14, item.getOrderNoFac());
+                    ps.setString(15, item.getFactory());
+                    ps.setString(16, item.getCreatedBy());
+
+                    if (item.getWidth() != null) ps.setDouble(17, item.getWidth());
+                    else ps.setNull(17, java.sql.Types.FLOAT);
+
+                    ps.setString(18, item.getQc());
+
+                    if (item.getPrintStt() != null) ps.setInt(19, item.getPrintStt());
+                    else ps.setInt(19, 0);
+
+                    ps.setString(20, item.getTranferSupp());
+
+                    if (item.getNumPrint() != null) ps.setInt(21, item.getNumPrint());
+                    else ps.setInt(21, 0);
+
+                    ps.setString(22, item.getBarCode());
+                    ps.setString(23, item.getCustomer());
+                    ps.setString(24, item.getInvoice2());
+                    ps.setString(25, item.getRemark2());
+                    ps.setString(26, item.getT2Code());
+                    ps.setString(27, item.getMaterialDescription());
+                    ps.setString(28, item.getLocation());
+                });
+            }
+
+            response.put("success", true);
+            response.put("message", "Thành công");
+            return response;
+
+        } catch (Exception e) {
+            response.put("success", false);
+            response.put("message", "Lỗi hệ thống: " + (e.getMessage() != null ? e.getMessage() : e.toString()));
+            return response;
+        }
+    }
+
+    private String cleanStr(String val) {
+        return val == null ? "" : val.trim();
+    }
+
+    private String buildCompositeKey(String po, String inv, String rollItem, String batch, String rollNo) {
+        if (po.isEmpty() && inv.isEmpty() && rollNo.isEmpty()) return "";
+        return (po + "|" + inv + "|" + rollItem + "|" + batch + "|" + rollNo).toUpperCase();
     }
 }

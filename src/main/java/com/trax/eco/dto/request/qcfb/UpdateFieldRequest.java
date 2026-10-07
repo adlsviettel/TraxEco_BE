@@ -11,6 +11,8 @@ public class UpdateFieldRequest {
     @NotBlank(message = "field cannot be blank")
     private String field;
 
-    @NotBlank(message = "value cannot be blank")
+    /** Cho phép null / rỗng để xoá giá trị của field. */
     private String value;
+
+    private String customer;
 }

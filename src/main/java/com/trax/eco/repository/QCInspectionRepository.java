@@ -25,12 +25,11 @@ public class QCInspectionRepository {
                 "b.ItemMoisture, " +
                 "d.RollLocation, " +
                 "i.InsptWidthB, i.InsptWidthM, i.InsptWidthE, i.InsptWidthEx, i.InsptLenght, " +
-                "i.Actual_Measured_Moisture, i.GSM, i.ColorApp, i.Handfeel, i.OdorTest, i.Status, p.InsptReslt " +
+                "i.Actual_Measured_Moisture, i.GSM, i.ColorApp, i.Handfeel, i.OdorTest, i.Status, i.InsptReslt " +
                 "FROM InlineFBWHPkList a " +
                 "LEFT JOIN InlineFBStandardMoisture b ON CHARINDEX(b.ItemCode, a.RollItem) > 0 " +
                 "LEFT JOIN InlineFBRollDataDtl d ON a.QrCode = d.RollNameID " +
                 "LEFT JOIN InlineFBRollInspt i ON a.QrCode = i.RollNameID " +
-                "LEFT JOIN InlineFBPassRoll p ON a.QrCode = p.RollNameID " +
                 "WHERE a.QrCode = ?";
 
         List<RollDataDTO> results = jdbcTemplate.query(query, new Object[]{qrCode}, (rs, rowNum) -> {

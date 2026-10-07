@@ -7,4 +7,7 @@ import lombok.Data;
 public class QrCodeRequest {
     @NotBlank(message = "qrCode cannot be blank")
     private String qrCode;
+
+    /** Khách hàng đang chọn trên màn hình kiểm (quyết định công thức tính điểm). */
+    private String customer;
 }

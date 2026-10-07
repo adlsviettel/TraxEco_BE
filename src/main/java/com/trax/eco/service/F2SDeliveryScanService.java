@@ -187,7 +187,36 @@ public class F2SDeliveryScanService {
             "    WHERE OrderNo = a.JobNo AND SizeID = a.Size AND ColorID = a.Color " +
             "  ) b " +
             ") " +
-            "SELECT * FROM Paged WHERE RowNum BETWEEN ? AND ?";
+            "SELECT p.*, COALESCE(ctn.ScannedQty, 0) AS ScanQty " +
+            "FROM ( " +
+            "  SELECT * FROM Paged WHERE RowNum BETWEEN ? AND ? " +
+            ") p " +
+            "OUTER APPLY ( " +
+            "  SELECT SUM(pk.PackedQty) AS ScannedQty " +
+            "  FROM dbo.InlineFGsWHCTNMaster c WITH (NOLOCK) " +
+            "  INNER JOIN dbo.InlineFGsWHPkList pk WITH (NOLOCK) " +
+            "    ON c.PONo = pk.PONo AND c.CTNNo = pk.CTNNo " +
+            "  WHERE (c.ShipStatus IS NULL OR c.ShipStatus NOT IN ('del', 'Rv', 'Revise')) " +
+            "    AND c.ReScan IS NULL " +
+            "    AND ( " +
+            "      c.PONo = p.PONo " +
+            "      OR c.PONo IN ( " +
+            "        SELECT s.ExtDesc2 FROM dbo.saoship s WITH (NOLOCK) " +
+            "        WHERE s.OrderNo = p.JobNo " +
+            "          AND (s.LotRef = p.PONo OR s.ExtDesc2 = p.PONo OR p.PONo IS NULL OR p.PONo = '') " +
+            "          AND s.ExtDesc2 IS NOT NULL AND s.ExtDesc2 != '' " +
+            "      ) " +
+            "      OR c.PONo IN ( " +
+            "        SELECT s.LotRef FROM dbo.saoship s WITH (NOLOCK) " +
+            "        WHERE s.OrderNo = p.JobNo " +
+            "          AND s.LotRef IS NOT NULL AND s.LotRef != '' " +
+            "      ) " +
+            "    ) " +
+            "    AND (pk.ManuSize = p.SizeName OR pk.CustSize = p.SizeName " +
+            "         OR pk.ManuSize = REPLACE(p.SizeName, '.', '') OR pk.CustSize = REPLACE(p.SizeName, '.', '')) " +
+            "    AND (p.ColorName IS NULL OR pk.BuyerItem = p.ColorName OR p.ColorName LIKE '%' + pk.BuyerItem OR pk.BuyerItem LIKE '%' + p.ColorName) " +
+            ") ctn " +
+            "ORDER BY p.RowNum ASC";
 
         List<Object> dataParams = new java.util.ArrayList<>();
         dataParams.addAll(countParams);
