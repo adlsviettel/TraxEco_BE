@@ -84,4 +84,19 @@ public class UserSessionService {
             return true; // Fallback to true on database errors to prevent locking out all users
         }
     }
+
+    /**
+     * Revokes active session by setting token to REVOKED.
+     */
+    public void revoke(String username) {
+        if (username == null || username.trim().isEmpty()) return;
+        try {
+            jdbcTemplate.update(
+                "UPDATE [dbo].[UserActiveSessions] SET Token = 'REVOKED', UpdatedAt = GETDATE() WHERE EmployeeCode = ?",
+                username.trim()
+            );
+        } catch (Exception e) {
+            System.err.println("Error revoking session for " + username + ": " + e.getMessage());
+        }
+    }
 }

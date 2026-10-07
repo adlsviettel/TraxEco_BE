@@ -135,24 +135,83 @@ public class AppPermissionService {
         }
     }
 
-    public void setUserApps(String employeeCode, List<String> appCodes, String grantedBy) throws SQLException {
+    public record AppDiff(Set<String> added, Set<String> removed, int revokedPageCount) {}
+
+    public Set<String> getAllAppCodes() {
+        return getAllApps().stream()
+                .map(a -> (String) a.get("appCode"))
+                .collect(java.util.stream.Collectors.toSet());
+    }
+
+    public AppDiff setUserAppsSafe(String employeeCode, Set<String> desired, Set<String> manageableByActor, String grantedBy) throws SQLException {
+        List<String> currentList = getUserAppCodes(employeeCode);
+        Set<String> current = new HashSet<>(currentList);
+
+        Set<String> toAdd = new HashSet<>(desired);
+        toAdd.retainAll(manageableByActor);
+        toAdd.removeAll(current);
+
+        Set<String> toRemove = new HashSet<>(current);
+        toRemove.retainAll(manageableByActor);
+        toRemove.removeAll(desired);
+
+        int revokedPageCount = 0;
+
         try (Connection conn = dataSource.getConnection()) {
-            try (PreparedStatement ps = conn.prepareStatement("DELETE FROM dbo.AppPermissions WHERE EmployeeCode = ?")) {
-                ps.setString(1, employeeCode);
-                ps.executeUpdate();
-            }
-            if (appCodes != null && !appCodes.isEmpty()) {
-                String insertSql = "INSERT INTO dbo.AppPermissions (EmployeeCode, AppCode, GrantedBy) VALUES (?, ?, ?)";
-                try (PreparedStatement ps = conn.prepareStatement(insertSql)) {
-                    for (String code : appCodes) {
-                        ps.setString(1, employeeCode);
-                        ps.setString(2, code.trim());
-                        ps.setString(3, grantedBy);
-                        ps.addBatch();
+            conn.setAutoCommit(false);
+            try {
+                if (!toRemove.isEmpty()) {
+                    String deleteAppSql = "DELETE FROM dbo.AppPermissions WHERE EmployeeCode = ? AND AppCode = ?";
+                    try (PreparedStatement ps = conn.prepareStatement(deleteAppSql)) {
+                        for (String code : toRemove) {
+                            ps.setString(1, employeeCode);
+                            ps.setString(2, code.trim());
+                            ps.addBatch();
+                        }
+                        ps.executeBatch();
                     }
-                    ps.executeBatch();
+
+                    String deletePagesSql = "DELETE p FROM dbo.Permissions p INNER JOIN dbo.Pages pg ON pg.PageCode = p.PageCode " +
+                            "WHERE p.EmployeeCode = ? AND pg.AppCode = ?";
+                    try (PreparedStatement ps = conn.prepareStatement(deletePagesSql)) {
+                        for (String code : toRemove) {
+                            ps.setString(1, employeeCode);
+                            ps.setString(2, code.trim());
+                            ps.addBatch();
+                        }
+                        int[] counts = ps.executeBatch();
+                        for (int c : counts) {
+                            if (c > 0) revokedPageCount += c;
+                        }
+                    }
                 }
+
+                if (!toAdd.isEmpty()) {
+                    String insertSql = "INSERT INTO dbo.AppPermissions (EmployeeCode, AppCode, GrantedBy) VALUES (?, ?, ?)";
+                    try (PreparedStatement ps = conn.prepareStatement(insertSql)) {
+                        for (String code : toAdd) {
+                            ps.setString(1, employeeCode);
+                            ps.setString(2, code.trim());
+                            ps.setString(3, grantedBy);
+                            ps.addBatch();
+                        }
+                        ps.executeBatch();
+                    }
+                }
+
+                conn.commit();
+                logger.info("setUserAppsSafe for {}: added {}, removed {}, revoked {} page perms by {}",
+                        employeeCode, toAdd, toRemove, revokedPageCount, grantedBy);
+                return new AppDiff(toAdd, toRemove, revokedPageCount);
+            } catch (SQLException e) {
+                conn.rollback();
+                throw e;
             }
         }
+    }
+
+    public void setUserApps(String employeeCode, List<String> appCodes, String grantedBy) throws SQLException {
+        Set<String> desired = appCodes != null ? new HashSet<>(appCodes) : Collections.emptySet();
+        setUserAppsSafe(employeeCode, desired, getAllAppCodes(), grantedBy);
     }
 }

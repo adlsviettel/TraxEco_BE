@@ -74,6 +74,7 @@ public class PermissionService {
      */
     public List<Map<String, Object>> getUserPermissions(String employeeCode) {
         String sql = "SELECT Id, EmployeeCode, PageCode, CanView, CanEdit, CanAdd, CanDelete, CanExport, " +
+                "ISNULL(CanCancel, 0) AS CanCancel, " +
                 "ISNULL(CanBypassCheck, 0) AS CanBypassCheck, " +
                 "ISNULL(BypassQC, 0) AS BypassQC, ISNULL(BypassRelax, 0) AS BypassRelax, " +
                 "ISNULL(BypassLabTest, 0) AS BypassLabTest, ISNULL(BypassSunrise, 0) AS BypassSunrise, " +
@@ -118,6 +119,7 @@ public class PermissionService {
     public List<Map<String, Object>> getAllUsersWithPermissions() {
         String sql = "SELECT a.EmployeeCode, a.EmployeeName, a.Email, a.Factory, a.Dept, a.Section, a.RoleLevel, a.IsActive, " +
                 "p.PageCode, p.CanView, p.CanAdd, p.CanEdit, p.CanDelete, p.CanExport, " +
+                "ISNULL(p.CanCancel, 0) AS CanCancel, " +
                 "ISNULL(p.CanBypassCheck, 0) AS CanBypassCheck, " +
                 "ISNULL(p.BypassQC, 0) AS BypassQC, ISNULL(p.BypassRelax, 0) AS BypassRelax, " +
                 "ISNULL(p.BypassLabTest, 0) AS BypassLabTest, ISNULL(p.BypassSunrise, 0) AS BypassSunrise, " +
@@ -149,6 +151,7 @@ public class PermissionService {
                     user.put("isSuperAdmin", isSuperAdmin(roleLevel));
                     user.put("isAdmin", isAdminOrAbove(roleLevel));
                     user.put("isActive", rs.getBoolean("IsActive"));
+                    user.put("appCodes", new ArrayList<String>());
                     user.put("permissions", new ArrayList<Map<String, Object>>());
                     userMap.put(empCode, user);
                 }
@@ -162,6 +165,7 @@ public class PermissionService {
                     perm.put("canEdit", rs.getBoolean("CanEdit"));
                     perm.put("canDelete", rs.getBoolean("CanDelete"));
                     perm.put("canExport", rs.getBoolean("CanExport"));
+                    perm.put("canCancel", rs.getBoolean("CanCancel"));
                     perm.put("canBypassCheck", rs.getBoolean("CanBypassCheck"));
                     perm.put("bypassQC", rs.getBoolean("BypassQC"));
                     perm.put("bypassRelax", rs.getBoolean("BypassRelax"));
@@ -177,24 +181,58 @@ public class PermissionService {
         } catch (SQLException e) {
             logger.error("Error getting all users with permissions: {}", e.getMessage(), e);
         }
+
+        // Query appCodes from dbo.AppPermissions
+        String appSql = "SELECT EmployeeCode, AppCode FROM dbo.AppPermissions";
+        try (Connection conn = dataSource.getConnection();
+             PreparedStatement psApp = conn.prepareStatement(appSql);
+             ResultSet rsApp = psApp.executeQuery()) {
+            while (rsApp.next()) {
+                String emp = rsApp.getString("EmployeeCode");
+                String app = rsApp.getString("AppCode");
+                if (emp != null && app != null) {
+                    Map<String, Object> u = userMap.get(emp.trim());
+                    if (u != null) {
+                        @SuppressWarnings("unchecked")
+                        List<String> apps = (List<String>) u.get("appCodes");
+                        if (!apps.contains(app.trim())) {
+                            apps.add(app.trim());
+                        }
+                    }
+                }
+            }
+        } catch (SQLException e) {
+            logger.error("Error loading user app codes in getAllUsersWithPermissions: {}", e.getMessage(), e);
+        }
+
         return new ArrayList<>(userMap.values());
     }
 
     /**
-     * Grant / update permission for a user on a specific page
+     * Grant / update permission for a user on a specific page (legacy overload)
      */
     public void grantPermission(String employeeCode, String pageCode,
                                 boolean canView, boolean canAdd, boolean canEdit,
                                 boolean canDelete, boolean canExport, boolean canBypassCheck, 
                                 boolean bypassQC, boolean bypassRelax, boolean bypassLabTest, boolean bypassSunrise, String grantedBy) {
+        grantPermission(employeeCode, pageCode, canView, canAdd, canEdit, canDelete, canExport, false, canBypassCheck, bypassQC, bypassRelax, bypassLabTest, bypassSunrise, grantedBy);
+    }
+
+    /**
+     * Grant / update permission for a user on a specific page with canCancel
+     */
+    public void grantPermission(String employeeCode, String pageCode,
+                                boolean canView, boolean canAdd, boolean canEdit,
+                                boolean canDelete, boolean canExport, boolean canCancel, boolean canBypassCheck, 
+                                boolean bypassQC, boolean bypassRelax, boolean bypassLabTest, boolean bypassSunrise, String grantedBy) {
         String sql = "IF EXISTS (SELECT 1 FROM dbo.Permissions WHERE EmployeeCode = ? AND PageCode = ?) " +
-                "UPDATE dbo.Permissions SET CanView=?, CanAdd=?, CanEdit=?, CanDelete=?, CanExport=?, CanBypassCheck=?, " +
+                "UPDATE dbo.Permissions SET CanView=?, CanAdd=?, CanEdit=?, CanDelete=?, CanExport=?, CanCancel=?, CanBypassCheck=?, " +
                 "BypassQC=?, BypassRelax=?, BypassLabTest=?, BypassSunrise=?, GrantedBy=?, GrantedDate=GETDATE() " +
                 "WHERE EmployeeCode = ? AND PageCode = ? " +
                 "ELSE " +
-                "INSERT INTO dbo.Permissions (EmployeeCode, PageCode, CanView, CanAdd, CanEdit, CanDelete, CanExport, CanBypassCheck, " +
+                "INSERT INTO dbo.Permissions (EmployeeCode, PageCode, CanView, CanAdd, CanEdit, CanDelete, CanExport, CanCancel, CanBypassCheck, " +
                 "BypassQC, BypassRelax, BypassLabTest, BypassSunrise, GrantedBy, GrantedDate) " +
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, GETDATE())";
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, GETDATE())";
 
         try (Connection conn = dataSource.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
@@ -207,35 +245,132 @@ public class PermissionService {
             ps.setBoolean(5, canEdit);
             ps.setBoolean(6, canDelete);
             ps.setBoolean(7, canExport);
-            ps.setBoolean(8, canBypassCheck);
-            ps.setBoolean(9, bypassQC);
-            ps.setBoolean(10, bypassRelax);
-            ps.setBoolean(11, bypassLabTest);
-            ps.setBoolean(12, bypassSunrise);
-            ps.setString(13, grantedBy);
+            ps.setBoolean(8, canCancel);
+            ps.setBoolean(9, canBypassCheck);
+            ps.setBoolean(10, bypassQC);
+            ps.setBoolean(11, bypassRelax);
+            ps.setBoolean(12, bypassLabTest);
+            ps.setBoolean(13, bypassSunrise);
+            ps.setString(14, grantedBy);
             // UPDATE WHERE clause
-            ps.setString(14, employeeCode);
-            ps.setString(15, pageCode);
+            ps.setString(15, employeeCode);
+            ps.setString(16, pageCode);
             // INSERT VALUES
-            ps.setString(16, employeeCode);
-            ps.setString(17, pageCode);
-            ps.setBoolean(18, canView);
-            ps.setBoolean(19, canAdd);
-            ps.setBoolean(20, canEdit);
-            ps.setBoolean(21, canDelete);
-            ps.setBoolean(22, canExport);
-            ps.setBoolean(23, canBypassCheck);
-            ps.setBoolean(24, bypassQC);
-            ps.setBoolean(25, bypassRelax);
-            ps.setBoolean(26, bypassLabTest);
-            ps.setBoolean(27, bypassSunrise);
-            ps.setString(28, grantedBy);
+            ps.setString(17, employeeCode);
+            ps.setString(18, pageCode);
+            ps.setBoolean(19, canView);
+            ps.setBoolean(20, canAdd);
+            ps.setBoolean(21, canEdit);
+            ps.setBoolean(22, canDelete);
+            ps.setBoolean(23, canExport);
+            ps.setBoolean(24, canCancel);
+            ps.setBoolean(25, canBypassCheck);
+            ps.setBoolean(26, bypassQC);
+            ps.setBoolean(27, bypassRelax);
+            ps.setBoolean(28, bypassLabTest);
+            ps.setBoolean(29, bypassSunrise);
+            ps.setString(30, grantedBy);
 
             ps.executeUpdate();
             logger.info("Permission granted: {} -> {} by {}", employeeCode, pageCode, grantedBy);
         } catch (SQLException e) {
             logger.error("Error granting permission: {}", e.getMessage(), e);
             throw new RuntimeException("Failed to grant permission: " + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * Save multiple page permissions in a single transaction
+     */
+    public void saveBatchPermissions(String employeeCode, List<Map<String, Object>> changes, String grantedBy) {
+        String upsertSql = "IF EXISTS (SELECT 1 FROM dbo.Permissions WHERE EmployeeCode = ? AND PageCode = ?) " +
+                "UPDATE dbo.Permissions SET CanView=?, CanAdd=?, CanEdit=?, CanDelete=?, CanExport=?, CanCancel=?, CanBypassCheck=?, " +
+                "BypassQC=?, BypassRelax=?, BypassLabTest=?, BypassSunrise=?, GrantedBy=?, GrantedDate=GETDATE() " +
+                "WHERE EmployeeCode = ? AND PageCode = ? " +
+                "ELSE " +
+                "INSERT INTO dbo.Permissions (EmployeeCode, PageCode, CanView, CanAdd, CanEdit, CanDelete, CanExport, CanCancel, CanBypassCheck, " +
+                "BypassQC, BypassRelax, BypassLabTest, BypassSunrise, GrantedBy, GrantedDate) " +
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, GETDATE())";
+
+        String deleteSql = "DELETE FROM dbo.Permissions WHERE EmployeeCode = ? AND PageCode = ?";
+
+        try (Connection conn = dataSource.getConnection()) {
+            conn.setAutoCommit(false);
+            try {
+                try (PreparedStatement psUpsert = conn.prepareStatement(upsertSql);
+                     PreparedStatement psDelete = conn.prepareStatement(deleteSql)) {
+                    for (Map<String, Object> change : changes) {
+                        String pageCode = (String) change.get("pageCode");
+                        boolean revoke = Boolean.TRUE.equals(change.get("revoke"));
+                        boolean canView = Boolean.TRUE.equals(change.get("canView"));
+                        boolean canAdd = Boolean.TRUE.equals(change.get("canAdd"));
+                        boolean canEdit = Boolean.TRUE.equals(change.get("canEdit"));
+                        boolean canDelete = Boolean.TRUE.equals(change.get("canDelete"));
+                        boolean canExport = Boolean.TRUE.equals(change.get("canExport"));
+                        boolean canCancel = Boolean.TRUE.equals(change.get("canCancel"));
+                        boolean canBypassCheck = Boolean.TRUE.equals(change.get("canBypassCheck"));
+                        boolean bypassQC = Boolean.TRUE.equals(change.get("bypassQC"));
+                        boolean bypassRelax = Boolean.TRUE.equals(change.get("bypassRelax"));
+                        boolean bypassLabTest = Boolean.TRUE.equals(change.get("bypassLabTest"));
+                        boolean bypassSunrise = Boolean.TRUE.equals(change.get("bypassSunrise"));
+
+                        boolean hasAny = canView || canAdd || canEdit || canDelete || canExport || canCancel ||
+                                canBypassCheck || bypassQC || bypassRelax || bypassLabTest || bypassSunrise;
+
+                        if (revoke || !hasAny) {
+                            psDelete.setString(1, employeeCode.trim());
+                            psDelete.setString(2, pageCode.trim());
+                            psDelete.addBatch();
+                        } else {
+                            // EXISTS WHERE
+                            psUpsert.setString(1, employeeCode.trim());
+                            psUpsert.setString(2, pageCode.trim());
+                            // UPDATE SET
+                            psUpsert.setBoolean(3, canView);
+                            psUpsert.setBoolean(4, canAdd);
+                            psUpsert.setBoolean(5, canEdit);
+                            psUpsert.setBoolean(6, canDelete);
+                            psUpsert.setBoolean(7, canExport);
+                            psUpsert.setBoolean(8, canCancel);
+                            psUpsert.setBoolean(9, canBypassCheck);
+                            psUpsert.setBoolean(10, bypassQC);
+                            psUpsert.setBoolean(11, bypassRelax);
+                            psUpsert.setBoolean(12, bypassLabTest);
+                            psUpsert.setBoolean(13, bypassSunrise);
+                            psUpsert.setString(14, grantedBy);
+                            // UPDATE WHERE
+                            psUpsert.setString(15, employeeCode.trim());
+                            psUpsert.setString(16, pageCode.trim());
+                            // INSERT VALUES
+                            psUpsert.setString(17, employeeCode.trim());
+                            psUpsert.setString(18, pageCode.trim());
+                            psUpsert.setBoolean(19, canView);
+                            psUpsert.setBoolean(20, canAdd);
+                            psUpsert.setBoolean(21, canEdit);
+                            psUpsert.setBoolean(22, canDelete);
+                            psUpsert.setBoolean(23, canExport);
+                            psUpsert.setBoolean(24, canCancel);
+                            psUpsert.setBoolean(25, canBypassCheck);
+                            psUpsert.setBoolean(26, bypassQC);
+                            psUpsert.setBoolean(27, bypassRelax);
+                            psUpsert.setBoolean(28, bypassLabTest);
+                            psUpsert.setBoolean(29, bypassSunrise);
+                            psUpsert.setString(30, grantedBy);
+                            psUpsert.addBatch();
+                        }
+                    }
+                    psUpsert.executeBatch();
+                    psDelete.executeBatch();
+                }
+                conn.commit();
+                logger.info("Batch permissions saved: {} changes for user {} by {}", changes.size(), employeeCode, grantedBy);
+            } catch (SQLException e) {
+                conn.rollback();
+                throw e;
+            }
+        } catch (SQLException e) {
+            logger.error("Error saving batch permissions: {}", e.getMessage(), e);
+            throw new RuntimeException("Failed to save batch permissions: " + e.getMessage(), e);
         }
     }
 
@@ -266,6 +401,7 @@ public class PermissionService {
         row.put("canEdit", rs.getBoolean("CanEdit"));
         row.put("canDelete", rs.getBoolean("CanDelete"));
         row.put("canExport", rs.getBoolean("CanExport"));
+        row.put("canCancel", rs.getBoolean("CanCancel"));
         row.put("canBypassCheck", rs.getBoolean("CanBypassCheck"));
         row.put("bypassQC", rs.getBoolean("BypassQC"));
         row.put("bypassRelax", rs.getBoolean("BypassRelax"));
@@ -421,8 +557,10 @@ public class PermissionService {
             logger.error("Failed to seed config pages", e);
         }
 
-        // Ensure CanBypassCheck column exists in dbo.Permissions
-        String alterSql = "IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('dbo.Permissions') AND name = 'CanBypassCheck') " +
+        // Ensure CanCancel and Bypass columns exist in dbo.Permissions
+        String alterSql = "IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('dbo.Permissions') AND name = 'CanCancel') " +
+                          "ALTER TABLE dbo.Permissions ADD CanCancel BIT NOT NULL DEFAULT 0; " +
+                          "IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('dbo.Permissions') AND name = 'CanBypassCheck') " +
                           "ALTER TABLE dbo.Permissions ADD CanBypassCheck BIT NOT NULL DEFAULT 0; " +
                           "IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('dbo.Permissions') AND name = 'BypassQC') " +
                           "ALTER TABLE dbo.Permissions ADD BypassQC BIT NOT NULL DEFAULT 0; " +

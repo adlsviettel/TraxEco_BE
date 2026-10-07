@@ -14,12 +14,13 @@ import com.trax.eco.payload.response.ApiResponse;
 import com.trax.eco.security.annotation.CurrentUser;
 
 import java.sql.SQLException;
-import java.util.List;
-import java.util.Map;
+import java.util.*;
+import java.util.stream.Collectors;
+import com.trax.eco.security.RoleLevel;
+import com.trax.eco.service.AdminPolicyService;
 
 @RestController
 @RequestMapping("/api/apps")
-
 public class AppController {
 
     @Autowired
@@ -27,6 +28,9 @@ public class AppController {
 
     @Autowired
     private PermissionService permissionService;
+
+    @Autowired
+    private AdminPolicyService adminPolicyService;
 
 
     /**
@@ -84,8 +88,9 @@ public class AppController {
      */
     @GetMapping("/my-apps")
     public ResponseEntity<ApiResponse<Object>> getMyApps(@CurrentUser UserDetailsImpl user) {
-        // SuperAdmin sees all active apps
-        if (permissionService.isSuperAdmin(user.getRoleLevel())) {
+        int role = user.getRoleLevel() != null ? user.getRoleLevel() : RoleLevel.WORKER;
+        // SuperAdmin and Admin see all active apps (roleLevel <= RoleLevel.ADMIN)
+        if (role <= RoleLevel.ADMIN) {
             return ResponseEntity.ok(ApiResponse.success(appPermissionService.getAllApps().stream()
                     .filter(a -> Boolean.TRUE.equals(a.get("isActive")))
                     .map(a -> a.get("appCode"))
@@ -95,34 +100,60 @@ public class AppController {
     }
 
     /**
-     * Get user's assigned app codes (SuperAdmin only)
+     * Get user's assigned app codes (Admin / Supervisor)
      */
     @GetMapping("/user/{employeeCode}")
     public ResponseEntity<ApiResponse<Object>> getUserApps(@PathVariable("employeeCode") String employeeCode, @CurrentUser UserDetailsImpl user) {
         if (!permissionService.hasAdminAccess(user.getUsername(), user.getRoleLevel())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied. Admin access only.");
         }
+        AdminPolicyService.Target target = adminPolicyService.loadTarget(employeeCode);
+        adminPolicyService.assertCanManageUser(user, target);
         return ResponseEntity.ok(ApiResponse.success(appPermissionService.getUserAppCodes(employeeCode)));
     }
 
     /**
-     * Set user's app access (batch) - SuperAdmin only
+     * Set user's app access (batch) - Admin / Supervisor
      */
     @PostMapping("/user/{employeeCode}")
     public ResponseEntity<ApiResponse<Object>> setUserApps(@PathVariable("employeeCode") String employeeCode, @RequestBody Map<String, Object> body, @CurrentUser UserDetailsImpl user) {
         if (!permissionService.hasAdminAccess(user.getUsername(), user.getRoleLevel())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied. Admin access only.");
         }
+        AdminPolicyService.Target target = adminPolicyService.loadTarget(employeeCode);
+        adminPolicyService.assertCanManageUser(user, target);
+
         @SuppressWarnings("unchecked")
         List<String> appCodes = (List<String>) body.get("appCodes");
+        if (appCodes == null) {
+            appCodes = Collections.emptyList();
+        }
+
+        int actorLevel = adminPolicyService.getActorLevel(user);
+        Set<String> manageableApps;
+        if (actorLevel <= RoleLevel.ADMIN) {
+            manageableApps = appPermissionService.getAllAppCodes();
+        } else {
+            manageableApps = new HashSet<>(appPermissionService.getUserAppCodes(user.getUsername()));
+        }
+
+        Set<String> desired = appCodes.stream().map(String::trim).collect(Collectors.toSet());
+        for (String code : desired) {
+            if (!manageableApps.contains(code)) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "CANNOT_ASSIGN_UNOWNED_APP: " + code);
+            }
+        }
+
         try {
-            appPermissionService.setUserApps(employeeCode, appCodes, user.getUsername());
-            return ResponseEntity.ok(ApiResponse.success(Map.of("message", "App access updated")));
+            AppPermissionService.AppDiff diff = appPermissionService.setUserAppsSafe(employeeCode, desired, manageableApps, user.getUsername());
+            return ResponseEntity.ok(ApiResponse.success(Map.of(
+                    "message", "App access updated",
+                    "added", diff.added(),
+                    "removed", diff.removed(),
+                    "revokedPageCount", diff.revokedPageCount()
+            )));
         } catch (SQLException e) {
             throw new RuntimeException("Failed: " + e.getMessage());
         }
     }
-
-
-
 }

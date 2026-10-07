@@ -1,21 +1,31 @@
 package com.trax.eco.controller;
 
+import com.trax.eco.security.RoleLevel;
 import com.trax.eco.security.services.UserDetailsImpl;
+import com.trax.eco.service.AdminPolicyService;
+import com.trax.eco.service.AppPermissionService;
 import com.trax.eco.service.PermissionService;
+import com.trax.eco.service.UserSessionService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
 import javax.sql.DataSource;
 import java.sql.*;
+import java.util.List;
 import java.util.Map;
 
 @RestController
 @RequestMapping("/api/accounts")
-
 public class AccountController {
+
+    private static final Logger logger = LoggerFactory.getLogger(AccountController.class);
 
     @Autowired
     private DataSource dataSource;
@@ -23,13 +33,22 @@ public class AccountController {
     @Autowired
     private PermissionService permissionService;
 
+    @Autowired
+    private AdminPolicyService adminPolicyService;
+
+    @Autowired
+    private UserSessionService userSessionService;
+
+    @Autowired
+    private AppPermissionService appPermissionService;
+
     /**
-     * SuperAdmin only: Create a new account
+     * Supervisor or above: Create a new account
      */
     @PostMapping("/create")
     public ResponseEntity<?> createAccount(@RequestBody Map<String, Object> body) {
         UserDetailsImpl user = getCurrentUser();
-        if (user.getRoleLevel() == null || user.getRoleLevel() > 2) {
+        if (user.getRoleLevel() == null || user.getRoleLevel() > RoleLevel.SUPERVISOR) {
             return ResponseEntity.status(403).body(Map.of("error", "Access denied. Supervisor or above only."));
         }
 
@@ -38,10 +57,17 @@ public class AccountController {
         String factory = (String) body.get("factory");
         String dept = (String) body.get("dept");
         String section = (String) body.get("section");
-        Integer roleLevel = body.get("roleLevel") != null ? ((Number) body.get("roleLevel")).intValue() : 4;
+        Integer roleLevel = body.get("roleLevel") != null ? ((Number) body.get("roleLevel")).intValue() : RoleLevel.WORKER;
 
         if (employeeCode == null || employeeCode.trim().isEmpty()) {
             return ResponseEntity.badRequest().body(Map.of("error", "Employee Code is required"));
+        }
+
+        adminPolicyService.assertCanAssignRole(user, roleLevel);
+        int actorLevel = adminPolicyService.getActorLevel(user);
+        if (actorLevel >= RoleLevel.SUPERVISOR) {
+            // Force supervisor's factory
+            factory = user.getFactory();
         }
 
         String defaultPassword = "Abcd@12345678";
@@ -66,6 +92,7 @@ public class AccountController {
             if (e.getMessage().contains("UNIQUE") || e.getMessage().contains("duplicate")) {
                 return ResponseEntity.badRequest().body(Map.of("error", "Employee Code '" + employeeCode + "' already exists"));
             }
+            logger.error("Failed to create account: {}", e.getMessage(), e);
             return ResponseEntity.status(500).body(Map.of("error", "Failed to create account: " + e.getMessage()));
         }
     }
@@ -202,22 +229,22 @@ public class AccountController {
     }
 
     /**
-     * SuperAdmin only: Mass create accounts, assign apps, and permissions
+     * Admin or SuperAdmin only: Mass create accounts, assign apps, and permissions
      */
     @PostMapping("/bulk-setup")
     public ResponseEntity<?> bulkSetup(@RequestBody Map<String, Object> body) {
         UserDetailsImpl currentUser = getCurrentUser();
-        if (currentUser.getRoleLevel() == null || currentUser.getRoleLevel() > 1) {
+        if (currentUser.getRoleLevel() == null || currentUser.getRoleLevel() > RoleLevel.ADMIN) {
             return ResponseEntity.status(403).body(Map.of("error", "Access denied. Admin or SuperAdmin only."));
         }
 
         @SuppressWarnings("unchecked")
         java.util.List<Map<String, String>> users = (java.util.List<Map<String, String>>) body.get("users");
-        int roleLevel = body.get("roleLevel") != null ? Integer.parseInt(body.get("roleLevel").toString()) : 4;
-        
+        int roleLevel = body.get("roleLevel") != null ? Integer.parseInt(body.get("roleLevel").toString()) : RoleLevel.WORKER;
+
         @SuppressWarnings("unchecked")
         java.util.List<String> appCodes = (java.util.List<String>) body.get("appCodes");
-        
+
         @SuppressWarnings("unchecked")
         java.util.List<Map<String, Object>> permissions = (java.util.List<Map<String, Object>>) body.get("permissions");
 
@@ -225,26 +252,69 @@ public class AccountController {
             return ResponseEntity.badRequest().body(Map.of("error", "No users provided"));
         }
 
+        if (users.size() > 200) {
+            return ResponseEntity.badRequest().body(Map.of("error", "Maximum 200 users allowed per bulk setup"));
+        }
+
+        adminPolicyService.assertCanAssignRole(currentUser, roleLevel);
+        if (appCodes != null && !appCodes.isEmpty()) {
+            adminPolicyService.assertCanAssignApps(currentUser, appCodes);
+        }
+
+        if (permissions != null) {
+            for (Map<String, Object> p : permissions) {
+                boolean hasBypass = Boolean.TRUE.equals(p.get("canBypassCheck")) ||
+                        Boolean.TRUE.equals(p.get("bypassQC")) ||
+                        Boolean.TRUE.equals(p.get("bypassRelax")) ||
+                        Boolean.TRUE.equals(p.get("bypassLabTest")) ||
+                        Boolean.TRUE.equals(p.get("bypassSunrise"));
+                if (hasBypass && adminPolicyService.getActorLevel(currentUser) > RoleLevel.ADMIN) {
+                    throw new ResponseStatusException(HttpStatus.FORBIDDEN, "BYPASS_REQUIRES_ADMIN");
+                }
+            }
+        }
+
+        List<String> skipped = new java.util.ArrayList<>();
+        List<Map<String, String>> toCreate = new java.util.ArrayList<>();
+
         try (Connection conn = dataSource.getConnection()) {
+            String checkSql = "SELECT EmployeeCode FROM dbo.Accounts WHERE EmployeeCode = ?";
+            try (PreparedStatement psCheck = conn.prepareStatement(checkSql)) {
+                for (Map<String, String> u : users) {
+                    String empCode = u.get("employeeCode");
+                    if (empCode == null || empCode.isBlank()) continue;
+                    psCheck.setString(1, empCode.trim());
+                    try (ResultSet rs = psCheck.executeQuery()) {
+                        if (rs.next()) {
+                            skipped.add(empCode.trim());
+                        } else {
+                            toCreate.add(u);
+                        }
+                    }
+                }
+            }
+
+            if (toCreate.isEmpty()) {
+                return ResponseEntity.ok(Map.of(
+                        "message", "All provided users already exist. No accounts were created.",
+                        "count", 0,
+                        "skipped", skipped
+                ));
+            }
+
             conn.setAutoCommit(false);
             try {
-                // 1. Bulk Create or Update Accounts
-                String mergeAccountSql = 
-                    "MERGE INTO Accounts AS target " +
-                    "USING (SELECT ? AS EmployeeCode, ? AS EmployeeName, ? AS Factory, ? AS Dept, ? AS Section, ? AS RoleLevel, 1 AS IsActive, ? AS CreatedBy) AS source " +
-                    "ON (target.EmployeeCode = source.EmployeeCode) " +
-                    "WHEN MATCHED THEN " +
-                    "  UPDATE SET EmployeeName = source.EmployeeName, Dept = source.Dept, RoleLevel = source.RoleLevel " +
-                    "WHEN NOT MATCHED THEN " +
-                    "  INSERT (EmployeeCode, EmployeeName, Password, Factory, Dept, Section, RoleLevel, IsActive, MustChangePassword, CreatedBy, CreatedDate) " +
-                    "  VALUES (source.EmployeeCode, source.EmployeeName, 'Abcd@12345678', source.Factory, source.Dept, source.Section, source.RoleLevel, source.IsActive, 1, source.CreatedBy, GETDATE());";
-                try (PreparedStatement psAcc = conn.prepareStatement(mergeAccountSql)) {
-                    for (Map<String, String> u : users) {
-                        psAcc.setString(1, u.get("employeeCode"));
-                        psAcc.setString(2, u.get("employeeName"));
-                        psAcc.setString(3, u.get("factory"));
-                        psAcc.setString(4, u.get("dept"));
-                        psAcc.setString(5, u.get("section"));
+                // 1. Bulk Create New Accounts Only (Skip existing accounts to preserve their roles)
+                String insertAccountSql =
+                        "INSERT INTO dbo.Accounts (EmployeeCode, EmployeeName, Password, Factory, Dept, Section, RoleLevel, IsActive, MustChangePassword, CreatedBy, CreatedDate) " +
+                        "VALUES (?, ?, 'Abcd@12345678', ?, ?, ?, ?, 1, 1, ?, GETDATE())";
+                try (PreparedStatement psAcc = conn.prepareStatement(insertAccountSql)) {
+                    for (Map<String, String> u : toCreate) {
+                        psAcc.setString(1, u.get("employeeCode").trim());
+                        psAcc.setString(2, u.get("employeeName") != null ? u.get("employeeName").trim() : null);
+                        psAcc.setString(3, u.get("factory") != null ? u.get("factory").trim() : null);
+                        psAcc.setString(4, u.get("dept") != null ? u.get("dept").trim() : null);
+                        psAcc.setString(5, u.get("section") != null ? u.get("section").trim() : null);
                         psAcc.setInt(6, roleLevel);
                         psAcc.setString(7, currentUser.getUsername());
                         psAcc.addBatch();
@@ -252,17 +322,16 @@ public class AccountController {
                     psAcc.executeBatch();
                 }
 
-                // 2. Bulk Assign Apps
+                // 2. Bulk Assign Apps to New Users
                 if (appCodes != null && !appCodes.isEmpty()) {
-                    String insertAppSql = "INSERT INTO dbo.AppPermissions (EmployeeCode, AppCode, GrantedBy) " +
-                        "SELECT ?, ?, ? " +
-                        "WHERE NOT EXISTS (SELECT 1 FROM dbo.AppPermissions WHERE EmployeeCode = ? AND AppCode = ?)";
+                    String insertAppSql = "INSERT INTO dbo.AppPermissions (EmployeeCode, AppCode, GrantedBy) VALUES (?, ?, ?)";
                     try (PreparedStatement psApp = conn.prepareStatement(insertAppSql)) {
-                        for (Map<String, String> u : users) {
-                            String empCode = u.get("employeeCode");
+                        for (Map<String, String> u : toCreate) {
+                            String empCode = u.get("employeeCode").trim();
                             for (String app : appCodes) {
-                                psApp.setString(1, empCode); psApp.setString(2, app); psApp.setString(3, currentUser.getUsername());
-                                psApp.setString(4, empCode); psApp.setString(5, app);
+                                psApp.setString(1, empCode);
+                                psApp.setString(2, app.trim());
+                                psApp.setString(3, currentUser.getUsername());
                                 psApp.addBatch();
                             }
                         }
@@ -270,35 +339,31 @@ public class AccountController {
                     }
                 }
 
-                // 3. Bulk Merge Permissions
+                // 3. Bulk Insert Permissions for New Users (including CanCancel)
                 if (permissions != null && !permissions.isEmpty()) {
-                    String mergePermSql =
-                        "MERGE INTO Permissions AS target " +
-                        "USING (SELECT ? AS EmployeeCode, ? AS PageCode, ? AS CanView, ? AS CanAdd, ? AS CanEdit, ? AS CanDelete, ? AS CanExport, ? AS CanBypassCheck, ? AS BypassQC, ? AS BypassRelax, ? AS BypassLabTest, ? AS BypassSunrise, ? AS GrantedBy) AS source " +
-                        "ON (target.EmployeeCode = source.EmployeeCode AND target.PageCode = source.PageCode) " +
-                        "WHEN MATCHED THEN " +
-                        "  UPDATE SET CanView=source.CanView, CanAdd=source.CanAdd, CanEdit=source.CanEdit, CanDelete=source.CanDelete, CanExport=source.CanExport, CanBypassCheck=source.CanBypassCheck, BypassQC=source.BypassQC, BypassRelax=source.BypassRelax, BypassLabTest=source.BypassLabTest, BypassSunrise=source.BypassSunrise " +
-                        "WHEN NOT MATCHED THEN " +
-                        "  INSERT (EmployeeCode, PageCode, CanView, CanAdd, CanEdit, CanDelete, CanExport, CanBypassCheck, BypassQC, BypassRelax, BypassLabTest, BypassSunrise, GrantedBy, GrantedDate) " +
-                        "  VALUES (source.EmployeeCode, source.PageCode, source.CanView, source.CanAdd, source.CanEdit, source.CanDelete, source.CanExport, source.CanBypassCheck, source.BypassQC, source.BypassRelax, source.BypassLabTest, source.BypassSunrise, source.GrantedBy, GETDATE());";
-                    
-                    try (PreparedStatement psPerm = conn.prepareStatement(mergePermSql)) {
-                        for (Map<String, String> u : users) {
-                            String empCode = u.get("employeeCode");
+                    String insertPermSql =
+                            "INSERT INTO dbo.Permissions (EmployeeCode, PageCode, CanView, CanAdd, CanEdit, CanDelete, CanExport, CanCancel, " +
+                            "CanBypassCheck, BypassQC, BypassRelax, BypassLabTest, BypassSunrise, GrantedBy, GrantedDate) " +
+                            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, GETDATE())";
+
+                    try (PreparedStatement psPerm = conn.prepareStatement(insertPermSql)) {
+                        for (Map<String, String> u : toCreate) {
+                            String empCode = u.get("employeeCode").trim();
                             for (Map<String, Object> p : permissions) {
                                 psPerm.setString(1, empCode);
-                                psPerm.setString(2, (String) p.get("pageCode"));
+                                psPerm.setString(2, ((String) p.get("pageCode")).trim());
                                 psPerm.setBoolean(3, Boolean.TRUE.equals(p.get("canView")));
                                 psPerm.setBoolean(4, Boolean.TRUE.equals(p.get("canAdd")));
                                 psPerm.setBoolean(5, Boolean.TRUE.equals(p.get("canEdit")));
                                 psPerm.setBoolean(6, Boolean.TRUE.equals(p.get("canDelete")));
                                 psPerm.setBoolean(7, Boolean.TRUE.equals(p.get("canExport")));
-                                psPerm.setBoolean(8, Boolean.TRUE.equals(p.get("canBypassCheck")));
-                                psPerm.setBoolean(9, Boolean.TRUE.equals(p.get("bypassQC")));
-                                psPerm.setBoolean(10, Boolean.TRUE.equals(p.get("bypassRelax")));
-                                psPerm.setBoolean(11, Boolean.TRUE.equals(p.get("bypassLabTest")));
-                                psPerm.setBoolean(12, Boolean.TRUE.equals(p.get("bypassSunrise")));
-                                psPerm.setString(13, currentUser.getUsername());
+                                psPerm.setBoolean(8, Boolean.TRUE.equals(p.get("canCancel")));
+                                psPerm.setBoolean(9, Boolean.TRUE.equals(p.get("canBypassCheck")));
+                                psPerm.setBoolean(10, Boolean.TRUE.equals(p.get("bypassQC")));
+                                psPerm.setBoolean(11, Boolean.TRUE.equals(p.get("bypassRelax")));
+                                psPerm.setBoolean(12, Boolean.TRUE.equals(p.get("bypassLabTest")));
+                                psPerm.setBoolean(13, Boolean.TRUE.equals(p.get("bypassSunrise")));
+                                psPerm.setString(14, currentUser.getUsername());
                                 psPerm.addBatch();
                             }
                         }
@@ -307,24 +372,28 @@ public class AccountController {
                 }
 
                 conn.commit();
-                return ResponseEntity.ok(Map.of("message", "Bulk setup completed successfully", "count", users.size()));
+                return ResponseEntity.ok(Map.of(
+                        "message", "Bulk setup completed successfully",
+                        "count", toCreate.size(),
+                        "skipped", skipped
+                ));
             } catch (SQLException e) {
                 conn.rollback();
                 throw e;
             }
         } catch (Exception e) {
-            e.printStackTrace();
+            logger.error("Bulk setup failed: {}", e.getMessage(), e);
             return ResponseEntity.status(500).body(Map.of("error", "Bulk setup failed: " + e.getMessage()));
         }
     }
 
     /**
-     * SuperAdmin only: Toggle user active status
+     * Supervisor or above: Toggle user active status
      */
     @PostMapping("/toggle-active")
     public ResponseEntity<?> toggleActive(@RequestBody Map<String, Object> body) {
         UserDetailsImpl user = getCurrentUser();
-        if (user.getRoleLevel() == null || user.getRoleLevel() > 2) {
+        if (user.getRoleLevel() == null || user.getRoleLevel() > RoleLevel.SUPERVISOR) {
             return ResponseEntity.status(403).body(Map.of("error", "Access denied. Supervisor or above only."));
         }
 
@@ -334,6 +403,9 @@ public class AccountController {
         if (employeeCode == null || isActive == null) {
             return ResponseEntity.badRequest().body(Map.of("error", "employeeCode and isActive are required"));
         }
+
+        AdminPolicyService.Target target = adminPolicyService.loadTarget(employeeCode);
+        adminPolicyService.assertCanManageUser(user, target);
 
         String sql = "UPDATE dbo.Accounts SET IsActive = ?, UpdatedBy = ?, UpdatedDate = GETDATE() WHERE EmployeeCode = ?";
 
@@ -346,27 +418,47 @@ public class AccountController {
             if (rows == 0) {
                 return ResponseEntity.badRequest().body(Map.of("error", "User not found"));
             }
+
+            if (!isActive) {
+                userSessionService.revoke(employeeCode);
+            }
+
             return ResponseEntity.ok(Map.of("message", isActive ? "User enabled" : "User disabled"));
         } catch (SQLException e) {
+            logger.error("Failed to update active status: {}", e.getMessage(), e);
             return ResponseEntity.status(500).body(Map.of("error", "Failed to update: " + e.getMessage()));
         }
     }
 
     /**
-     * SuperAdmin only: Update an existing account
+     * Supervisor or above: Update an existing account
      */
     @PutMapping("/update/{employeeCode}")
     public ResponseEntity<?> updateAccount(@PathVariable String employeeCode, @RequestBody Map<String, Object> body) {
         UserDetailsImpl user = getCurrentUser();
-        if (user.getRoleLevel() == null || user.getRoleLevel() > 2) {
+        if (user.getRoleLevel() == null || user.getRoleLevel() > RoleLevel.SUPERVISOR) {
             return ResponseEntity.status(403).body(Map.of("error", "Access denied. Supervisor or above only."));
         }
+
+        AdminPolicyService.Target target = adminPolicyService.loadTarget(employeeCode);
+        adminPolicyService.assertCanManageUser(user, target);
 
         String employeeName = (String) body.get("employeeName");
         String factory = (String) body.get("factory");
         String dept = (String) body.get("dept");
         String section = (String) body.get("section");
-        Integer roleLevel = body.get("roleLevel") != null ? ((Number) body.get("roleLevel")).intValue() : 4;
+        Integer roleLevel = body.get("roleLevel") != null ? ((Number) body.get("roleLevel")).intValue() : RoleLevel.WORKER;
+
+        boolean roleChanged = (target.roleLevel() != roleLevel);
+        if (roleChanged) {
+            adminPolicyService.assertCanAssignRole(user, roleLevel);
+        }
+
+        int actorLevel = adminPolicyService.getActorLevel(user);
+        if (actorLevel >= RoleLevel.SUPERVISOR) {
+            // Supervisor cannot change target's factory
+            factory = target.factory();
+        }
 
         String sql = "UPDATE dbo.Accounts SET EmployeeName = ?, Factory = ?, Dept = ?, Section = ?, RoleLevel = ?, UpdatedBy = ?, UpdatedDate = GETDATE() WHERE EmployeeCode = ?";
 
@@ -379,65 +471,78 @@ public class AccountController {
             ps.setInt(5, roleLevel);
             ps.setString(6, user.getUsername());
             ps.setString(7, employeeCode.trim());
-            
+
             int rows = ps.executeUpdate();
             if (rows == 0) {
                 return ResponseEntity.badRequest().body(Map.of("error", "User not found"));
             }
+
+            if (roleChanged) {
+                userSessionService.revoke(employeeCode);
+            }
+
             return ResponseEntity.ok(Map.of("message", "Account updated successfully"));
         } catch (SQLException e) {
+            logger.error("Failed to update account: {}", e.getMessage(), e);
             return ResponseEntity.status(500).body(Map.of("error", "Failed to update account: " + e.getMessage()));
         }
     }
 
     /**
-     * SuperAdmin only: Delete a user account
+     * Supervisor or above: Delete a user account
      */
     @DeleteMapping("/delete/{employeeCode}")
     public ResponseEntity<?> deleteUser(@PathVariable String employeeCode) {
         UserDetailsImpl user = getCurrentUser();
-        if (user.getRoleLevel() == null || user.getRoleLevel() > 2) {
+        if (user.getRoleLevel() == null || user.getRoleLevel() > RoleLevel.SUPERVISOR) {
             return ResponseEntity.status(403).body(Map.of("error", "Access denied. Supervisor or above only."));
         }
 
-        // Prevent self-delete
-        if (user.getUsername().equals(employeeCode.trim())) {
-            return ResponseEntity.badRequest().body(Map.of("error", "Cannot delete your own account"));
-        }
+        AdminPolicyService.Target target = adminPolicyService.loadTarget(employeeCode);
+        adminPolicyService.assertCanManageUser(user, target);
 
         try (Connection conn = dataSource.getConnection()) {
-            // 1. Delete page permissions (Permissions)
-            try (PreparedStatement ps = conn.prepareStatement(
-                    "DELETE FROM dbo.Permissions WHERE EmployeeCode = ?")) {
-                ps.setString(1, employeeCode.trim());
-                ps.executeUpdate();
-            } catch (SQLException ignored) { /* table may not exist */ }
+            conn.setAutoCommit(false);
+            try {
+                // 1. Delete page permissions (Permissions)
+                try (PreparedStatement ps = conn.prepareStatement("DELETE FROM dbo.Permissions WHERE EmployeeCode = ?")) {
+                    ps.setString(1, employeeCode.trim());
+                    ps.executeUpdate();
+                } catch (SQLException ignored) { /* table may not exist */ }
 
-            // 2. Delete app assignments (AppPermissions)
-            try (PreparedStatement ps = conn.prepareStatement(
-                    "DELETE FROM dbo.AppPermissions WHERE EmployeeCode = ?")) {
-                ps.setString(1, employeeCode.trim());
-                ps.executeUpdate();
-            } catch (SQLException ignored) { /* table may not exist */ }
+                // 2. Delete app assignments (AppPermissions)
+                try (PreparedStatement ps = conn.prepareStatement("DELETE FROM dbo.AppPermissions WHERE EmployeeCode = ?")) {
+                    ps.setString(1, employeeCode.trim());
+                    ps.executeUpdate();
+                } catch (SQLException ignored) { /* table may not exist */ }
 
-            // 3. Delete factory permissions (FactoryPermissions)
-            try (PreparedStatement ps = conn.prepareStatement(
-                    "DELETE FROM dbo.FactoryPermissions WHERE EmployeeCode = ?")) {
-                ps.setString(1, employeeCode.trim());
-                ps.executeUpdate();
-            } catch (SQLException ignored) { /* table may not exist */ }
+                // 3. Delete factory permissions (FactoryPermissions)
+                try (PreparedStatement ps = conn.prepareStatement("DELETE FROM dbo.FactoryPermissions WHERE EmployeeCode = ?")) {
+                    ps.setString(1, employeeCode.trim());
+                    ps.executeUpdate();
+                } catch (SQLException ignored) { /* table may not exist */ }
 
-            // 4. Delete account
-            try (PreparedStatement ps = conn.prepareStatement(
-                    "DELETE FROM dbo.Accounts WHERE EmployeeCode = ?")) {
-                ps.setString(1, employeeCode.trim());
-                int rows = ps.executeUpdate();
+                // 4. Delete account
+                int rows;
+                try (PreparedStatement ps = conn.prepareStatement("DELETE FROM dbo.Accounts WHERE EmployeeCode = ?")) {
+                    ps.setString(1, employeeCode.trim());
+                    rows = ps.executeUpdate();
+                }
+
                 if (rows == 0) {
+                    conn.rollback();
                     return ResponseEntity.badRequest().body(Map.of("error", "User not found"));
                 }
+
+                conn.commit();
+                userSessionService.revoke(employeeCode);
+                return ResponseEntity.ok(Map.of("message", "User deleted successfully"));
+            } catch (SQLException e) {
+                conn.rollback();
+                throw e;
             }
-            return ResponseEntity.ok(Map.of("message", "User deleted successfully"));
         } catch (SQLException e) {
+            logger.error("Failed to delete user {}: {}", employeeCode, e.getMessage(), e);
             return ResponseEntity.status(500).body(Map.of("error", "Failed to delete: " + e.getMessage()));
         }
     }
