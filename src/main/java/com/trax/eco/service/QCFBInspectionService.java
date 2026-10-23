@@ -356,6 +356,34 @@ public class QCFBInspectionService {
         return buildState(qr, customer);
     }
 
+    @Transactional
+    public Map<String, Object> deleteDefectImage(String qrCode, String defectCode, Integer point, String imgName, String customer) {
+        String qr = requireInspected(qrCode);
+        String img = cleanImgName(imgName);
+        if (img == null) throw new BadRequestException("Tên ảnh không hợp lệ");
+        String current = jdbcTemplate.query(
+                "SELECT PicLink FROM InlineFBRollInsptDefct WITH (UPDLOCK) WHERE RollNameID = ? AND DefectCode = ? AND DefectPoint = ?",
+                rs -> rs.next() ? rs.getString(1) : null, qr, defectCode, point);
+        String updatedCsv = removeCsv(str(current), img);
+        int updated = jdbcTemplate.update(
+                "UPDATE InlineFBRollInsptDefct SET PicLink = ? WHERE RollNameID = ? AND DefectCode = ? AND DefectPoint = ?",
+                updatedCsv, qr, defectCode, point);
+        if (updated == 0) throw new BadRequestException("Không tìm thấy dòng lỗi " + defectCode + " (" + point + " điểm)");
+        return buildState(qr, customer);
+    }
+
+    @Transactional
+    public Map<String, Object> deleteReportImage(String qrCode, String imgName, String customer) {
+        String qr = requireInspected(qrCode);
+        String img = cleanImgName(imgName);
+        if (img == null) throw new BadRequestException("Tên ảnh không hợp lệ");
+        String current = jdbcTemplate.query("SELECT ImgRp FROM InlineFBRollInspt WITH (UPDLOCK) WHERE RollNameID = ?",
+                rs -> rs.next() ? rs.getString(1) : null, qr);
+        String updatedCsv = removeCsv(str(current), img);
+        jdbcTemplate.update("UPDATE InlineFBRollInspt SET ImgRp = ? WHERE RollNameID = ?", updatedCsv, qr);
+        return buildState(qr, customer);
+    }
+
     // ============================================================
     // MASTER DATA
     // ============================================================
@@ -375,13 +403,18 @@ public class QCFBInspectionService {
                 "ORDER BY Customer", String.class);
     }
 
-    /** Giống SP mode 9: các ghi chú đã dùng của nhà máy. */
+    /** Giống SP mode 9: các ghi chú đã dùng của nhà máy (hoặc tất cả nhà máy nếu là Admin/SuperAdmin). */
     public List<String> getNotes(String factory) {
-        if (factory == null || factory.isBlank()) return List.of();
+        if (factory == null || factory.isBlank() || "ALL".equalsIgnoreCase(factory.trim())) {
+            return jdbcTemplate.queryForList(
+                    "SELECT DISTINCT TOP 300 CAST(LTRIM(RTRIM(Note)) AS NVARCHAR(500)) AS Note FROM InlineFBRollInspt WITH(NOLOCK) " +
+                    "WHERE Note IS NOT NULL AND LTRIM(RTRIM(CAST(Note AS NVARCHAR(500)))) <> '' ORDER BY Note",
+                    String.class);
+        }
         return jdbcTemplate.queryForList(
                 "SELECT DISTINCT TOP 300 CAST(LTRIM(RTRIM(Note)) AS NVARCHAR(500)) AS Note FROM InlineFBRollInspt WITH(NOLOCK) " +
                 "WHERE Fac = ? AND Note IS NOT NULL AND LTRIM(RTRIM(CAST(Note AS NVARCHAR(500)))) <> '' ORDER BY Note",
-                String.class, factory);
+                String.class, factory.trim());
     }
 
     /** Các mã pallet đã dùng gần đây của nhà máy (master vị trí legacy - SP mode 11 - đang lỗi trên DB). */
@@ -412,35 +445,104 @@ public class QCFBInspectionService {
 
     public List<Map<String, Object>> getHistory(String from, String to, boolean mine, boolean noPallet,
                                                 String username, String factory, boolean isSuperAdmin) {
-        LocalDate fromDate = parseDate(from, LocalDate.now());
-        LocalDate toDate = parseDate(to, fromDate);
-        if (toDate.isBefore(fromDate)) {
-            LocalDate tmp = fromDate; fromDate = toDate; toDate = tmp;
-        }
+        return getHistory(from, to, mine, noPallet,
+                null, null, null, null, null, null, null, null, null, null, null, null, null,
+                username, factory, isSuperAdmin);
+    }
+
+    public List<Map<String, Object>> getHistory(String from, String to, boolean mine, boolean noPallet,
+                                                String po, String invoice, String item, String color,
+                                                String batchNo, String rollNo, String qrCode,
+                                                String result, String pallet, String location,
+                                                String inspector, String status, String supplier,
+                                                String username, String factory, boolean isSuperAdmin) {
         StringBuilder sql = new StringBuilder(
                 "SELECT TOP 3000 a.RollNameID AS QrCode, CONVERT(VARCHAR(16), a.InsptDate, 120) AS InsptDate, " +
                 "b.InvoiceNo, b.OrderNumber, b.SupCode, b.RollItem AS Item, b.Color, b.BatchNo, b.RollNo, b.ShipLength, b.Width, " +
                 "a.InsptLenght, a.InsptReslt AS Result, ISNULL(a.InsptReltPer, '0') AS AvgPoint, a.RollGroup AS Pallet, " +
-                "d.RollLocation AS Location, a.Status, a.CreatedBy " +
+                "d.RollLocation AS Location, a.Status, a.CreatedBy, a.Fac AS Fac " +
                 "FROM InlineFBRollInspt a WITH(NOLOCK) " +
                 "CROSS APPLY (SELECT TOP 1 * FROM InlineFBWHPkList p WITH(NOLOCK) WHERE p.QrCode = a.RollNameID ORDER BY p.RecNo DESC) b " +
                 "OUTER APPLY (SELECT TOP 1 RollLocation FROM InlineFBRollDataDtl r WITH(NOLOCK) WHERE r.RollNameID = a.RollNameID) d " +
-                "WHERE a.InsptDate >= ? AND a.InsptDate < DATEADD(DAY, 1, ?) ");
+                "WHERE 1=1 ");
         List<Object> params = new ArrayList<>();
-        params.add(java.sql.Date.valueOf(fromDate));
-        params.add(java.sql.Date.valueOf(toDate));
-        if (mine) {
+
+        boolean hasSpecificCriteria = (po != null && !po.isBlank()) ||
+                (invoice != null && !invoice.isBlank()) ||
+                (item != null && !item.isBlank()) ||
+                (color != null && !color.isBlank()) ||
+                (supplier != null && !supplier.isBlank()) ||
+                (batchNo != null && !batchNo.isBlank()) ||
+                (rollNo != null && !rollNo.isBlank()) ||
+                (qrCode != null && !qrCode.isBlank()) ||
+                (pallet != null && !pallet.isBlank());
+
+        // Nếu KHÔNG có tiêu chí tìm kiếm đặc thù (như PO, Invoice, Item...) thì mới lọc theo khoảng ngày
+        if (!hasSpecificCriteria && from != null && !from.isBlank()) {
+            LocalDate fromDate = parseDate(from, LocalDate.now());
+            LocalDate toDate = parseDate(to, fromDate);
+            if (toDate.isBefore(fromDate)) {
+                LocalDate tmp = fromDate; fromDate = toDate; toDate = tmp;
+            }
+            sql.append("AND a.InsptDate >= ? AND a.InsptDate < DATEADD(DAY, 1, ?) ");
+            params.add(java.sql.Date.valueOf(fromDate));
+            params.add(java.sql.Date.valueOf(toDate));
+        }
+
+        appendMultiLike(sql, params, "b.OrderNumber", po);
+        appendMultiLike(sql, params, "b.InvoiceNo", invoice);
+        appendMultiLike(sql, params, "b.RollItem", item);
+        appendMultiLike(sql, params, "b.Color", color);
+        appendMultiLike(sql, params, "b.SupCode", supplier);
+        appendMultiLike(sql, params, "b.BatchNo", batchNo);
+        appendMultiLike(sql, params, "b.RollNo", rollNo);
+        appendMultiLike(sql, params, "a.RollNameID", qrCode);
+        appendMultiLike(sql, params, "a.RollGroup", pallet);
+        appendMultiLike(sql, params, "d.RollLocation", location);
+        appendMultiLike(sql, params, "a.CreatedBy", inspector);
+
+        if (result != null && !result.isBlank() && !"ALL".equalsIgnoreCase(result)) {
+            sql.append("AND a.InsptReslt = ? ");
+            params.add(result.trim().toUpperCase());
+        }
+        if (status != null && !status.isBlank() && !"ALL".equalsIgnoreCase(status)) {
+            sql.append("AND a.Status = ? ");
+            params.add(status.trim().toUpperCase());
+        }
+
+        if (mine && !hasSpecificCriteria) {
             sql.append("AND a.CreatedBy = ? ");
             params.add(username);
-        } else if (!isSuperAdmin && factory != null && !factory.isBlank()) {
+        } else if (factory != null && !factory.isBlank() && !"ALL".equalsIgnoreCase(factory.trim())) {
             sql.append("AND a.Fac = ? ");
-            params.add(factory);
+            params.add(factory.trim());
         }
+
         if (noPallet) {
             sql.append("AND ISNULL(a.RollGroup, '') = '' ");
         }
+
         sql.append("ORDER BY a.InsptDate DESC");
         return jdbcTemplate.queryForList(sql.toString(), params.toArray());
+    }
+
+    private void appendMultiLike(StringBuilder sql, List<Object> params, String column, String rawValue) {
+        if (rawValue == null || rawValue.isBlank()) return;
+        String[] parts = rawValue.split("[,;\\r\\n]+");
+        List<String> valid = Arrays.stream(parts).map(String::trim).filter(s -> !s.isEmpty()).toList();
+        if (valid.isEmpty()) return;
+        if (valid.size() == 1) {
+            sql.append("AND ").append(column).append(" LIKE ? ");
+            params.add("%" + valid.get(0) + "%");
+        } else {
+            sql.append("AND (");
+            for (int i = 0; i < valid.size(); i++) {
+                if (i > 0) sql.append(" OR ");
+                sql.append(column).append(" LIKE ?");
+                params.add("%" + valid.get(i) + "%");
+            }
+            sql.append(") ");
+        }
     }
 
     public List<Map<String, Object>> getHistoryDefects(String qrCode) {
@@ -571,9 +673,11 @@ public class QCFBInspectionService {
         r.put("threshold", passThreshold); // legacy fallback reference
         r.put("formula", eval.scoreExpr());
         r.put("yard", eval.variables().get("Y"));
-        r.put("yardSource", (toDouble(eval.variables().get("YA")) != null && toDouble(eval.variables().get("YA")) > 0) ? "ACTUAL" : "PACKING");
+        r.put("yardSource", eval.variables().getOrDefault("Y_SOURCE",
+                (toDouble(eval.variables().get("YP")) != null && toDouble(eval.variables().get("YP")) > 0) ? "PACKING" : "ACTUAL"));
         r.put("width", eval.variables().get("W"));
-        r.put("widthSource", (toDouble(eval.variables().get("WA")) != null && toDouble(eval.variables().get("WA")) > 0) ? "ACTUAL" : "PACKING");
+        r.put("widthSource", eval.variables().getOrDefault("W_SOURCE",
+                (toDouble(eval.variables().get("WP")) != null && toDouble(eval.variables().get("WP")) > 0) ? "PACKING" : "ACTUAL"));
         r.put("customer", eval.customer());
         return r;
     }
@@ -749,6 +853,15 @@ public class QCFBInspectionService {
         if (add == null || add.isEmpty()) return current == null ? "" : current;
         if (current == null || current.trim().isEmpty()) return add;
         return current + "," + add;
+    }
+
+    private static String removeCsv(String current, String remove) {
+        if (current == null || current.isBlank() || remove == null || remove.isBlank()) return current == null ? "" : current;
+        String clean = cleanImgName(remove);
+        if (clean == null) return current;
+        List<String> items = new ArrayList<>(splitCsv(current));
+        items.removeIf(x -> x.equalsIgnoreCase(clean));
+        return String.join(",", items);
     }
 
     private static List<String> splitCsv(String s) {

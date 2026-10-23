@@ -627,15 +627,15 @@ public class ItemService {
         if (dto.getFabric() != null || dto.getHasSy() != null) {
             ItemFabric f = fabricRepo.findByItemId(item.getId()).orElse(ItemFabric.builder().item(item).build());
             if (dto.getFabric() != null) {
-                if (dto.getFabric().getStructure() != null) f.setStructure(dto.getFabric().getStructure());
-                if (dto.getFabric().getFabricName() != null) f.setFabricName(dto.getFabric().getFabricName());
-                if (dto.getFabric().getComposition() != null) f.setComposition(dto.getFabric().getComposition());
-                if (dto.getFabric().getCompositionDetail() != null) f.setCompositionDetail(dto.getFabric().getCompositionDetail());
-                if (dto.getFabric().getFunction() != null) f.setFunction(dto.getFabric().getFunction());
-                if (dto.getFabric().getTechnology() != null) f.setTechnology(dto.getFabric().getTechnology());
+                if (dto.getFabric().getStructure() != null) f.setStructure(nullIfBlank(dto.getFabric().getStructure()));
+                if (dto.getFabric().getFabricName() != null) f.setFabricName(nullIfBlank(dto.getFabric().getFabricName()));
+                if (dto.getFabric().getComposition() != null) f.setComposition(nullIfBlank(dto.getFabric().getComposition()));
+                if (dto.getFabric().getCompositionDetail() != null) f.setCompositionDetail(nullIfBlank(dto.getFabric().getCompositionDetail()));
+                if (dto.getFabric().getFunction() != null) f.setFunction(nullIfBlank(dto.getFabric().getFunction()));
+                if (dto.getFabric().getTechnology() != null) f.setTechnology(nullIfBlank(dto.getFabric().getTechnology()));
                 if (dto.getFabric().getWeightGsm() != null) f.setWeightGsm(dto.getFabric().getWeightGsm());
                 if (dto.getFabric().getCuttableWidth() != null) f.setCuttableWidth(dto.getFabric().getCuttableWidth());
-                if (dto.getFabric().getColorName() != null) f.setColorName(dto.getFabric().getColorName());
+                if (dto.getFabric().getColorName() != null) f.setColorName(nullIfBlank(dto.getFabric().getColorName()));
                 if (dto.getFabric().getHasSy() != null) {
                     f.setHasSy(dto.getFabric().getHasSy());
                 }
@@ -817,11 +817,10 @@ public class ItemService {
             } else if ("FABRIC".equals(type)) {
                 fabricQueryIds.add(item.getId());
             } else if ("YARDAGE".equals(type)) {
+                fabricQueryIds.add(item.getId());
                 if (item.getParentId() != null) {
                     fabricQueryIds.add(item.getParentId());
                     yardageParentIds.add(item.getParentId());
-                } else {
-                    fabricQueryIds.add(item.getId());
                 }
             } else if ("ACCESSORY".equals(type)) {
                 accessoryIds.add(item.getId());
@@ -903,28 +902,28 @@ public class ItemService {
             dto.setQrCode(item.getQrCode());
             dto.setParentId(item.getParentId());
 
-            Long fabricQueryId = item.getId();
-            if (item.getParentId() != null && "YARDAGE".equalsIgnoreCase(item.getItemType())) {
-                fabricQueryId = item.getParentId();
-            }
-            ItemFabric f = fabricMap.get(fabricQueryId);
-            if (f != null) {
+            ItemFabric ownFabric = fabricMap.get(item.getId());
+            ItemFabric parentFabric = (item.getParentId() != null && "YARDAGE".equalsIgnoreCase(item.getItemType()))
+                    ? fabricMap.get(item.getParentId())
+                    : null;
+            ItemFabric f = parentFabric != null ? parentFabric : ownFabric;
+            if (ownFabric != null || parentFabric != null) {
                 ItemDto.FabricDto fd = new ItemDto.FabricDto();
-                fd.setStructure(f.getStructure());
-                fd.setFabricName(f.getFabricName());
-                fd.setComposition(f.getComposition());
-                fd.setCompositionDetail(f.getCompositionDetail());
-                fd.setFunction(f.getFunction());
-                fd.setTechnology(f.getTechnology());
-                fd.setWeightGsm(f.getWeightGsm());
-                fd.setCuttableWidth(f.getCuttableWidth());
-                fd.setColorName(f.getColorName());
-                fd.setHasSy(f.getHasSy());
+                fd.setStructure(firstNonBlank(parentFabric != null ? parentFabric.getStructure() : null, ownFabric != null ? ownFabric.getStructure() : null));
+                fd.setFabricName(firstNonBlank(parentFabric != null ? parentFabric.getFabricName() : null, ownFabric != null ? ownFabric.getFabricName() : null));
+                fd.setComposition(firstNonBlank(parentFabric != null ? parentFabric.getComposition() : null, ownFabric != null ? ownFabric.getComposition() : null));
+                fd.setCompositionDetail(firstNonBlank(parentFabric != null ? parentFabric.getCompositionDetail() : null, ownFabric != null ? ownFabric.getCompositionDetail() : null));
+                fd.setFunction(parentFabric != null ? parentFabric.getFunction() : (ownFabric != null ? ownFabric.getFunction() : null));
+                fd.setTechnology(parentFabric != null ? parentFabric.getTechnology() : (ownFabric != null ? ownFabric.getTechnology() : null));
+                fd.setWeightGsm(ownFabric != null && ownFabric.getWeightGsm() != null ? ownFabric.getWeightGsm() : (parentFabric != null ? parentFabric.getWeightGsm() : null));
+                fd.setCuttableWidth(ownFabric != null && ownFabric.getCuttableWidth() != null ? ownFabric.getCuttableWidth() : (parentFabric != null ? parentFabric.getCuttableWidth() : null));
+                fd.setColorName(firstNonBlank(ownFabric != null ? ownFabric.getColorName() : null, parentFabric != null ? parentFabric.getColorName() : null));
+                fd.setHasSy(f != null ? f.getHasSy() : null);
                 dto.setFabric(fd);
-                dto.setHasSy(f.getHasSy());
+                dto.setHasSy(f != null ? f.getHasSy() : null);
             }
 
-            if ("YARDAGE".equalsIgnoreCase(item.getItemType()) && (dto.getMainImage() == null || dto.getMainImage().isBlank()) && item.getParentId() != null) {
+            if ("YARDAGE".equalsIgnoreCase(item.getItemType()) && item.getParentId() != null) {
                 Item parent = parentItemMap.get(item.getParentId());
                 if (parent != null) {
                     if (dto.getMainImage() == null || dto.getMainImage().isBlank()) {
@@ -932,6 +931,12 @@ public class ItemService {
                     }
                     if (dto.getStickerImage() == null || dto.getStickerImage().isBlank()) {
                         dto.setStickerImage(parent.getStickerImage());
+                    }
+                    if (dto.getOrigin() == null || dto.getOrigin().isBlank()) {
+                        dto.setOrigin(parent.getOrigin());
+                    }
+                    if (dto.getSupplierName() == null || dto.getSupplierName().isBlank()) {
+                        dto.setSupplierName(parent.getSupplierName());
                     }
                 }
             }
@@ -1008,6 +1013,13 @@ public class ItemService {
         return (s == null || s.isBlank()) ? null : s;
     }
 
+    private String firstNonBlank(String primary, String fallback) {
+        if (primary != null && !primary.isBlank()) {
+            return primary;
+        }
+        return (fallback != null && !fallback.isBlank()) ? fallback : primary;
+    }
+
     private com.trax.eco.rdml.dto.ScanLogDto mapToScanLogDto(ItemScanLog l) {
         return new com.trax.eco.rdml.dto.ScanLogDto(
             l.getId(),
@@ -1051,7 +1063,7 @@ public class ItemService {
         if (itemCode == null || itemCode.trim().isEmpty()) {
             return false;
         }
-        if ("PRODUCT".equalsIgnoreCase(itemType)) {
+        if ("PRODUCT".equalsIgnoreCase(itemType) || "YARDAGE".equalsIgnoreCase(itemType) || "ACCESSORY".equalsIgnoreCase(itemType)) {
             // Allow duplicate itemCode / styleNo for PRODUCT/Garment items
             return false;
         }

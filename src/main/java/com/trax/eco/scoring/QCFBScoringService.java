@@ -129,8 +129,8 @@ public class QCFBScoringService {
         ActiveConfig fallback = new ActiveConfig();
         fallback.customer = "DEFAULT";
         fallback.allowedPoints = "1,2,3,4";
-        fallback.yardSource = "ACTUAL";
-        fallback.widthSource = "ACTUAL";
+        fallback.yardSource = "PACKING";
+        fallback.widthSource = "PACKING";
         fallback.scoreExpr = "IF(Y > 0 AND W > 0, P * 3600 / (Y * W), 0)";
         fallback.passExpr = "SCORE <= 15";
         fallback.failRules = Collections.emptyList();
@@ -174,10 +174,13 @@ public class QCFBScoringService {
         Double yp = rollInfo != null ? toDouble(rollInfo.get("ShipLength")) : null;
 
         double y;
-        if ("PACKING".equalsIgnoreCase(cfg.yardSource)) {
-            y = yp != null && yp > 0 ? yp : (ya != null ? ya : 0);
+        String yardSourceUsed;
+        if ("ACTUAL".equalsIgnoreCase(cfg.yardSource)) {
+            y = (ya != null && ya > 0) ? ya : (yp != null ? yp : 0);
+            yardSourceUsed = (ya != null && ya > 0) ? "ACTUAL" : "PACKING";
         } else {
-            y = ya != null && ya > 0 ? ya : (yp != null ? yp : 0);
+            y = (yp != null && yp > 0) ? yp : (ya != null ? ya : 0);
+            yardSourceUsed = (yp != null && yp > 0) ? "PACKING" : "ACTUAL";
         }
 
         Double wa = insp != null ? toDouble(insp.get("widthAvg")) : null;
@@ -187,10 +190,13 @@ public class QCFBScoringService {
         Double we = insp != null ? toDouble(insp.get("we")) : null;
 
         double w;
-        if ("PACKING".equalsIgnoreCase(cfg.widthSource)) {
-            w = wp != null && wp > 0 ? wp : (wa != null ? wa : 0);
+        String widthSourceUsed;
+        if ("ACTUAL".equalsIgnoreCase(cfg.widthSource)) {
+            w = (wa != null && wa > 0) ? wa : (wp != null ? wp : 0);
+            widthSourceUsed = (wa != null && wa > 0) ? "ACTUAL" : "PACKING";
         } else {
-            w = wa != null && wa > 0 ? wa : (wp != null ? wp : 0);
+            w = (wp != null && wp > 0) ? wp : (wa != null ? wa : 0);
+            widthSourceUsed = (wp != null && wp > 0) ? "PACKING" : "ACTUAL";
         }
 
         List<Double> wList = new ArrayList<>();
@@ -224,11 +230,13 @@ public class QCFBScoringService {
         vars.put("Y", y);
         vars.put("YA", ya != null ? ya : 0.0);
         vars.put("YP", yp != null ? yp : 0.0);
+        vars.put("Y_SOURCE", yardSourceUsed);
         vars.put("M", y * 0.9144);
 
         vars.put("W", w);
         vars.put("WA", wa != null ? wa : 0.0);
         vars.put("WP", wp != null ? wp : 0.0);
+        vars.put("W_SOURCE", widthSourceUsed);
         vars.put("WB", wb != null ? wb : 0.0);
         vars.put("WM", wm != null ? wm : 0.0);
         vars.put("WE", we != null ? we : 0.0);
@@ -387,8 +395,8 @@ public class QCFBScoringService {
         }
 
         String allowedPoints = req.get("allowedPoints") != null ? req.get("allowedPoints").toString().trim() : "1,2,3,4";
-        String yardSource = req.get("yardSource") != null ? req.get("yardSource").toString().trim() : "ACTUAL";
-        String widthSource = req.get("widthSource") != null ? req.get("widthSource").toString().trim() : "ACTUAL";
+        String yardSource = req.get("yardSource") != null ? req.get("yardSource").toString().trim() : "PACKING";
+        String widthSource = req.get("widthSource") != null ? req.get("widthSource").toString().trim() : "PACKING";
         boolean isActive = req.get("isActive") == null || ExpressionEvaluator.toBool(req.get("isActive"));
         String note = req.get("note") != null ? req.get("note").toString().trim() : "";
         String effectiveFrom = req.get("effectiveFrom") != null ? req.get("effectiveFrom").toString().trim() : LocalDate.now().toString();

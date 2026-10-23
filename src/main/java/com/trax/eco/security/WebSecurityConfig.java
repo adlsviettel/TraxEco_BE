@@ -101,6 +101,8 @@ public class WebSecurityConfig {
                     .requestMatchers("/api/master-data/**").permitAll()
                     .requestMatchers("/api/dashboard/**").permitAll()
                     .requestMatchers("/api/pending-po/**").permitAll()
+                    .requestMatchers("/api/total-tv/**").permitAll()
+                    .requestMatchers("/api/f2s/dashboard/**").permitAll()
                     .requestMatchers("/api/logs/**").permitAll()
                     // Actuator & Admin Client
                     .requestMatchers("/actuator/**").permitAll()

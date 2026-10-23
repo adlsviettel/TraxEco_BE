@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.trax.eco.payload.request.BulkPassFailRequest;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -122,37 +123,38 @@ public class QCFBService {
             "WHERE 1=1 "
         );
 
-        // Dynamic filters (only appended if hasDetailFilter is true, though not strictly required since it checks the condition natively, but let's be safe)
+        // Dynamic filters (only appended if hasDetailFilter is true)
         if (hasDetailFilter) {
-            if (invoiceNo != null && !invoiceNo.isEmpty()) {
-                sql.append("AND a.InvoiceNo LIKE ? ");
-                params.add("%" + invoiceNo + "%");
-            }
-            if (poNo != null && !poNo.isEmpty()) {
-                sql.append("AND a.OrderNumber LIKE ? ");
-                params.add("%" + poNo + "%");
-            }
-            if (itemNo != null && !itemNo.isEmpty()) {
-                sql.append("AND a.RollItem LIKE ? ");
-                params.add("%" + itemNo + "%");
-            }
-            if (color != null && !color.isEmpty()) {
-                sql.append("AND a.Color LIKE ? ");
-                params.add("%" + color + "%");
-            }
-            if (batch != null && !batch.isEmpty()) {
-                sql.append("AND a.BatchNo LIKE ? ");
-                params.add("%" + batch + "%");
-            }
-            if (rollNo != null && !rollNo.isEmpty()) {
-                sql.append("AND a.RollNo LIKE ? ");
-                params.add("%" + rollNo + "%");
-            }
+            appendMultiLike(sql, params, "a.InvoiceNo", invoiceNo);
+            appendMultiLike(sql, params, "a.OrderNumber", poNo);
+            appendMultiLike(sql, params, "a.RollItem", itemNo);
+            appendMultiLike(sql, params, "a.Color", color);
+            appendMultiLike(sql, params, "a.BatchNo", batch);
+            appendMultiLike(sql, params, "a.RollNo", rollNo);
         }
 
         sql.append("ORDER BY a.DateTimeCompleted");
 
         return jdbcTemplate.queryForList(sql.toString(), params.toArray());
+    }
+
+    private void appendMultiLike(StringBuilder sql, List<Object> params, String column, String rawValue) {
+        if (rawValue == null || rawValue.isBlank()) return;
+        String[] parts = rawValue.split("[,;\\r\\n]+");
+        List<String> valid = Arrays.stream(parts).map(String::trim).filter(s -> !s.isEmpty()).toList();
+        if (valid.isEmpty()) return;
+        if (valid.size() == 1) {
+            sql.append("AND ").append(column).append(" LIKE ? ");
+            params.add("%" + valid.get(0) + "%");
+        } else {
+            sql.append("AND (");
+            for (int i = 0; i < valid.size(); i++) {
+                if (i > 0) sql.append(" OR ");
+                sql.append(column).append(" LIKE ?");
+                params.add("%" + valid.get(i) + "%");
+            }
+            sql.append(") ");
+        }
     }
 
     /**

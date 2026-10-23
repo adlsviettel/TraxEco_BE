@@ -8,6 +8,7 @@ import com.trax.eco.dto.request.qcfb.ReportImageRequest;
 import com.trax.eco.dto.request.qcfb.UpdateFieldRequest;
 import com.trax.eco.exception.BadRequestException;
 import com.trax.eco.payload.response.ApiResponse;
+import com.trax.eco.security.RoleLevel;
 import com.trax.eco.security.annotation.CurrentUser;
 import com.trax.eco.security.services.UserDetailsImpl;
 import com.trax.eco.service.QCFBInspectionService;
@@ -67,6 +68,11 @@ public class QCFBInspectionController {
         return ok(qcfbInspectionService.attachReportImage(req.getQrCode(), req.getImgName(), req.getCustomer()));
     }
 
+    @DeleteMapping("/roll/report-image")
+    public ResponseEntity<ApiResponse<Object>> deleteReportImage(@Valid @RequestBody ReportImageRequest req) {
+        return ok(qcfbInspectionService.deleteReportImage(req.getQrCode(), req.getImgName(), req.getCustomer()));
+    }
+
     @PostMapping("/roll/complete")
     public ResponseEntity<ApiResponse<Object>> completeInspection(@Valid @RequestBody QrCodeRequest req) {
         Map<String, Object> state = qcfbInspectionService.completeInspection(req.getQrCode(), req.getCustomer());
@@ -108,6 +114,12 @@ public class QCFBInspectionController {
                 req.getImgName(), req.getCustomer()));
     }
 
+    @DeleteMapping("/defect/image")
+    public ResponseEntity<ApiResponse<Object>> deleteDefectImage(@Valid @RequestBody DeleteDefectRequest req) {
+        return ok(qcfbInspectionService.deleteDefectImage(req.getQrCode(), req.getDefectCode(), req.getDefectPoint(),
+                req.getImgName(), req.getCustomer()));
+    }
+
     // ---------------- Master data ----------------
 
     @GetMapping("/defects-master")
@@ -122,12 +134,14 @@ public class QCFBInspectionController {
 
     @GetMapping("/notes")
     public ResponseEntity<ApiResponse<Object>> getNotes(@CurrentUser UserDetailsImpl user) {
-        return ok(qcfbInspectionService.getNotes(factory(user)));
+        boolean canViewAll = user != null && user.getRoleLevel() != null && user.getRoleLevel() <= RoleLevel.ADMIN;
+        return ok(qcfbInspectionService.getNotes(canViewAll ? null : factory(user)));
     }
 
     @GetMapping("/locations")
     public ResponseEntity<ApiResponse<Object>> getLocations(@CurrentUser UserDetailsImpl user) {
-        return ok(qcfbInspectionService.getLocations(factory(user)));
+        boolean canViewAll = user != null && user.getRoleLevel() != null && user.getRoleLevel() <= RoleLevel.ADMIN;
+        return ok(qcfbInspectionService.getLocations(canViewAll ? null : factory(user)));
     }
 
     // ---------------- Images ----------------
@@ -150,9 +164,33 @@ public class QCFBInspectionController {
             @RequestParam(required = false) String to,
             @RequestParam(defaultValue = "true") boolean mine,
             @RequestParam(defaultValue = "false") boolean noPallet,
+            @RequestParam(required = false) String po,
+            @RequestParam(required = false) String invoice,
+            @RequestParam(required = false) String item,
+            @RequestParam(required = false) String color,
+            @RequestParam(required = false) String batchNo,
+            @RequestParam(required = false) String rollNo,
+            @RequestParam(required = false) String qrCode,
+            @RequestParam(required = false) String result,
+            @RequestParam(required = false) String pallet,
+            @RequestParam(required = false) String location,
+            @RequestParam(required = false) String inspector,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) String supplier,
+            @RequestParam(required = false) String factory,
             @CurrentUser UserDetailsImpl user) {
-        boolean superAdmin = user != null && user.getRoleLevel() != null && user.getRoleLevel() == 1;
-        return ok(qcfbInspectionService.getHistory(from, to, mine, noPallet, username(user), factory(user), superAdmin));
+        boolean canViewAll = user != null && user.getRoleLevel() != null && user.getRoleLevel() <= RoleLevel.ADMIN;
+        String targetFactory = factory;
+        if (targetFactory != null && !targetFactory.isBlank()) {
+            targetFactory = "ALL".equalsIgnoreCase(targetFactory.trim()) ? null : targetFactory.trim();
+        } else if (!canViewAll) {
+            targetFactory = factory(user);
+        } else {
+            targetFactory = null; // Admin hoặc SuperAdmin (RoleLevel <= 1) xem all xưởng mặc định
+        }
+        return ok(qcfbInspectionService.getHistory(from, to, mine, noPallet,
+                po, invoice, item, color, batchNo, rollNo, qrCode, result, pallet, location, inspector, status, supplier,
+                username(user), targetFactory, canViewAll));
     }
 
     @GetMapping("/history/defects")

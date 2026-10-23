@@ -7,14 +7,21 @@ java_files = []
 for root, dirs, files in os.walk(r"d:\TSI\TestClaudeCode\TraxEco_BE\src\main\java"):
     for file in files:
         if file.endswith(".java"):
-            java_files.append(os.path.join(root, file))
+            # replace backslashes with forward slashes for javac argument file
+            java_files.append(os.path.join(root, file).replace('\\', '/'))
+
+sources_file = r"d:/TSI/TestClaudeCode/TraxEco_BE/sources.txt"
+with open(sources_file, "w", encoding="utf-8") as f:
+    for jf in java_files:
+        f.write(f'"{jf}"\n')
 
 cmd = [
     r"C:\Program Files\Java\jdk-21\bin\javac.exe",
     "-parameters",
-    "-d", r"d:\TSI\TestClaudeCode\TraxEco_BE\target\classes",
-    "-cp", classpath
-] + java_files
+    "-d", r"d:/TSI\TestClaudeCode/TraxEco_BE/target/classes",
+    "-cp", classpath,
+    "@" + sources_file
+]
 
 result = subprocess.run(cmd, capture_output=True, text=True)
 print("Return code:", result.returncode)

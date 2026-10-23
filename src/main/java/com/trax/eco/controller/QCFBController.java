@@ -1,5 +1,6 @@
 package com.trax.eco.controller;
 
+import com.trax.eco.security.RoleLevel;
 import com.trax.eco.security.services.UserDetailsImpl;
 import com.trax.eco.service.QCFBService;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -54,6 +55,7 @@ public class QCFBController {
     ) {
         UserDetailsImpl user = getCurrentUser();
         String targetFactory = factory;
+        boolean canViewAll = user != null && user.getRoleLevel() != null && user.getRoleLevel() <= RoleLevel.ADMIN;
         boolean isAdmin = false;
 
         if (targetFactory != null && !targetFactory.isEmpty()) {
@@ -62,9 +64,8 @@ public class QCFBController {
             isAdmin = "ALL".equalsIgnoreCase(targetFactory.trim());
         } else if (user != null) {
             targetFactory = user.getFactory();
-            // Chỉ SuperAdmin (RoleLevel = 1) mới được bypass màng lọc Factory
-            // Các Role khác (Kể cả Admin RoleLevel 2) nếu có Factory thì vẫn phải filter
-            isAdmin = user.getRoleLevel() != null && user.getRoleLevel() == 1;
+            // Admin hoặc SuperAdmin (RoleLevel <= 1) được bypass màng lọc Factory để xem toàn bộ
+            isAdmin = canViewAll;
         }
 
         return ResponseEntity.ok(qcfbService.getDailyReport(
@@ -105,7 +106,7 @@ public class QCFBController {
 
         if (user != null) {
             factory = user.getFactory();
-            isSuperAdmin = user.getRoleLevel() != null && user.getRoleLevel() == 1;
+            isSuperAdmin = user.getRoleLevel() != null && user.getRoleLevel() <= RoleLevel.ADMIN;
         }
 
         return ResponseEntity.ok(qcfbService.getPackingListSummary(
@@ -164,7 +165,7 @@ public class QCFBController {
             isSuperAdmin = "ALL".equalsIgnoreCase(targetFactory.trim());
         } else if (user != null) {
             targetFactory = user.getFactory();
-            isSuperAdmin = user.getRoleLevel() != null && user.getRoleLevel() == 1;
+            isSuperAdmin = user.getRoleLevel() != null && user.getRoleLevel() <= RoleLevel.ADMIN;
         }
 
         return ResponseEntity.ok(qcfbService.getReportDefect(
