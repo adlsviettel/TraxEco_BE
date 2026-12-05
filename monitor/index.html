@@ -1,0 +1,1492 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TraxEco Modular Backend — Live Monitor & Service Manager</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --surface: #111827;
+      --surface-2: #1e293b;
+      --surface-hover: #263349;
+      --border: #1f2937;
+      --border-light: #334155;
+      --text: #f8fafc;
+      --text-muted: #94a3b8;
+      --green: #10b981;
+      --green-bg: rgba(16, 185, 129, 0.14);
+      --red: #ef4444;
+      --red-bg: rgba(239, 68, 68, 0.14);
+      --amber: #f59e0b;
+      --amber-bg: rgba(245, 158, 11, 0.16);
+      --blue: #3b82f6;
+      --blue-bg: rgba(59, 130, 246, 0.15);
+      --purple: #8b5cf6;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow-x: hidden;
+    }
+
+    /* Header */
+    .topbar {
+      background: rgba(17, 24, 39, 0.92);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border-light);
+      padding: 12px 22px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 14px;
+      position: sticky;
+      top: 0;
+      z-index: 50;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .brand-icon {
+      width: 40px;
+      height: 40px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, #10b981, #0284c7);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      font-size: 18px;
+      color: #fff;
+      box-shadow: 0 4px 14px rgba(16, 185, 129, 0.35);
+    }
+
+    .brand-title {
+      font-size: 17px;
+      font-weight: 700;
+      letter-spacing: -0.2px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .brand-sub {
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+
+    .live-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: var(--green-bg);
+      color: var(--green);
+      border: 1px solid rgba(16, 185, 129, 0.3);
+    }
+
+    .pulse-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--green);
+      box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7);
+      animation: pulse 1.6s infinite;
+    }
+
+    @keyframes pulse {
+      0% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7); }
+      70% { box-shadow: 0 0 0 7px rgba(16, 185, 129, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    .spinner {
+      width: 13px;
+      height: 13px;
+      border: 2px solid rgba(255, 255, 255, 0.25);
+      border-top-color: currentColor;
+      border-radius: 50%;
+      display: inline-block;
+      animation: spin 0.75s linear infinite;
+    }
+
+    .global-actions {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .btn {
+      border: 1px solid var(--border-light);
+      background: var(--surface-2);
+      color: var(--text);
+      font-size: 12.5px;
+      font-weight: 600;
+      padding: 7px 13px;
+      border-radius: 8px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: all 0.15s ease;
+      user-select: none;
+      text-decoration: none;
+    }
+
+    .btn:hover:not(:disabled) {
+      background: var(--surface-hover);
+      transform: translateY(-1px);
+    }
+
+    .btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .btn-green {
+      background: rgba(16, 185, 129, 0.18);
+      border-color: rgba(16, 185, 129, 0.45);
+      color: #34d399;
+    }
+    .btn-green:hover:not(:disabled) {
+      background: rgba(16, 185, 129, 0.28);
+    }
+
+    .btn-blue {
+      background: rgba(59, 130, 246, 0.18);
+      border-color: rgba(59, 130, 246, 0.45);
+      color: #60a5fa;
+    }
+    .btn-blue:hover:not(:disabled) {
+      background: rgba(59, 130, 246, 0.28);
+    }
+
+    .btn-amber {
+      background: rgba(245, 158, 11, 0.16);
+      border-color: rgba(245, 158, 11, 0.45);
+      color: #fbbf24;
+    }
+    .btn-amber:hover:not(:disabled) {
+      background: rgba(245, 158, 11, 0.26);
+    }
+
+    .btn-red {
+      background: rgba(239, 68, 68, 0.15);
+      border-color: rgba(239, 68, 68, 0.4);
+      color: #f87171;
+    }
+    .btn-red:hover:not(:disabled) {
+      background: rgba(239, 68, 68, 0.26);
+    }
+
+    /* Main Content */
+    .container {
+      padding: 18px 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+      flex: 1;
+    }
+
+    /* KPI Strip */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 12px;
+    }
+
+    .kpi-card {
+      background: var(--surface);
+      border: 1px solid var(--border-light);
+      border-radius: 12px;
+      padding: 13px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .kpi-label {
+      font-size: 11.5px;
+      color: var(--text-muted);
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+    }
+
+    .kpi-value {
+      font-size: 22px;
+      font-weight: 800;
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+    }
+
+    .kpi-sub {
+      font-size: 11.5px;
+      color: var(--text-muted);
+    }
+
+    /* Filter Toolbar */
+    .filter-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      background: var(--surface);
+      border: 1px solid var(--border-light);
+      padding: 10px 14px;
+      border-radius: 10px;
+    }
+
+    .search-input {
+      background: var(--bg);
+      border: 1px solid var(--border-light);
+      color: var(--text);
+      padding: 7px 12px;
+      border-radius: 7px;
+      font-size: 13px;
+      min-width: 280px;
+      outline: none;
+    }
+
+    .search-input:focus {
+      border-color: var(--blue);
+    }
+
+    .filter-pills {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .pill {
+      padding: 5px 11px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      border: 1px solid var(--border-light);
+      background: var(--bg);
+      color: var(--text-muted);
+    }
+
+    .pill.active {
+      background: var(--blue-bg);
+      color: #60a5fa;
+      border-color: rgba(59, 130, 246, 0.5);
+    }
+
+    /* Cards Grid */
+    .modules-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+      gap: 14px;
+    }
+
+    .module-card {
+      background: var(--surface);
+      border: 1px solid var(--border-light);
+      border-radius: 12px;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      transition: border-color 0.2s ease, box-shadow 0.2s ease;
+      position: relative;
+    }
+
+    .module-card:hover {
+      border-color: #475569;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+    }
+
+    .module-card.selected-log {
+      border-color: var(--blue);
+      box-shadow: 0 0 0 1px var(--blue);
+    }
+
+    .card-accent {
+      height: 4px;
+      width: 100%;
+    }
+
+    .card-header {
+      padding: 13px 15px 10px;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .card-title-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .port-badge {
+      font-family: 'Cascadia Code', Consolas, monospace;
+      font-size: 12px;
+      font-weight: 800;
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: var(--surface-2);
+      border: 1px solid var(--border-light);
+      color: #e2e8f0;
+    }
+
+    .card-title {
+      font-size: 15px;
+      font-weight: 700;
+      color: #fff;
+    }
+
+    .card-sub {
+      font-size: 11.5px;
+      color: var(--text-muted);
+      margin-top: 3px;
+      font-family: Consolas, monospace;
+    }
+
+    .status-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.3px;
+      white-space: nowrap;
+    }
+
+    .status-ONLINE, .status-BUILT {
+      background: var(--green-bg);
+      color: #34d399;
+      border: 1px solid rgba(16, 185, 129, 0.35);
+    }
+
+    .status-OFFLINE, .status-NOT_BUILT {
+      background: rgba(148, 163, 184, 0.12);
+      color: #94a3b8;
+      border: 1px solid rgba(148, 163, 184, 0.25);
+    }
+
+    .status-STARTING, .status-RESTARTING, .status-BUILDING, .status-STOPPING {
+      background: var(--amber-bg);
+      color: #fbbf24;
+      border: 1px solid rgba(245, 158, 11, 0.4);
+    }
+
+    /* Telemetry Grid inside Card */
+    .telemetry-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 6px;
+      padding: 8px 15px;
+      background: rgba(15, 23, 42, 0.55);
+      border-top: 1px solid var(--border);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .metric-box {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .metric-label {
+      font-size: 10px;
+      text-transform: uppercase;
+      color: var(--text-muted);
+      font-weight: 600;
+    }
+
+    .metric-val {
+      font-size: 12.5px;
+      font-weight: 700;
+      font-family: Consolas, monospace;
+      color: #e2e8f0;
+    }
+
+    /* Routes list */
+    .routes-box {
+      padding: 10px 15px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      flex: 1;
+      align-content: flex-start;
+    }
+
+    .route-chip {
+      font-family: Consolas, monospace;
+      font-size: 11px;
+      padding: 2px 7px;
+      border-radius: 5px;
+      background: var(--surface-2);
+      color: #cbd5e1;
+      border: 1px solid var(--border-light);
+    }
+
+    /* Card Footer Actions */
+    .card-actions {
+      padding: 10px 15px;
+      background: rgba(17, 24, 39, 0.9);
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .card-actions .btn {
+      padding: 5px 10px;
+      font-size: 11.5px;
+    }
+
+    /* Bottom Dock: Logs + Timeline */
+    .bottom-dock {
+      display: grid;
+      grid-template-columns: 2fr 1fr;
+      gap: 14px;
+      min-height: 330px;
+    }
+
+    @media (max-width: 1024px) {
+      .bottom-dock {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border-light);
+      border-radius: 12px;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .panel-header {
+      padding: 10px 15px;
+      background: var(--surface-2);
+      border-bottom: 1px solid var(--border-light);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .panel-title {
+      font-size: 13px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .log-viewer {
+      background: #070b14;
+      color: #d1d5db;
+      font-family: 'Cascadia Code', Consolas, monospace;
+      font-size: 12px;
+      line-height: 1.5;
+      padding: 12px;
+      height: 310px;
+      overflow-y: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .log-line-err {
+      color: #f87171;
+    }
+    .log-line-warn {
+      color: #fbbf24;
+    }
+    .log-line-ok {
+      color: #34d399;
+    }
+
+    .timeline-list {
+      padding: 10px 14px;
+      height: 310px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .event-item {
+      font-size: 12px;
+      padding: 7px 10px;
+      border-radius: 8px;
+      background: var(--bg);
+      border-left: 3px solid var(--blue);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .event-item.success { border-left-color: var(--green); }
+    .event-item.warn { border-left-color: var(--amber); }
+    .event-item.error { border-left-color: var(--red); }
+
+    .event-time {
+      font-size: 10.5px;
+      color: var(--text-muted);
+      font-family: Consolas, monospace;
+    }
+
+    .toast-container {
+      position: fixed;
+      bottom: 20px;
+      right: 20px;
+      z-index: 100;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .toast {
+      background: #1e293b;
+      border: 1px solid #475569;
+      color: #fff;
+      padding: 10px 16px;
+      border-radius: 9px;
+      font-size: 13px;
+      font-weight: 600;
+      box-shadow: 0 10px 25px rgba(0,0,0,0.5);
+    }
+
+    /* Add/Edit Service Modal */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(3, 7, 18, 0.78);
+      backdrop-filter: blur(6px);
+      z-index: 200;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .modal-backdrop.open {
+      display: flex;
+    }
+    .modal-box {
+      background: var(--surface);
+      border: 1px solid var(--border-light);
+      border-radius: 14px;
+      width: 100%;
+      max-width: 620px;
+      box-shadow: 0 24px 50px rgba(0, 0, 0, 0.65);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .modal-header {
+      padding: 15px 20px;
+      background: var(--surface-2);
+      border-bottom: 1px solid var(--border-light);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 15px;
+      font-weight: 700;
+    }
+    .modal-body {
+      padding: 18px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 13px;
+      max-height: 78vh;
+      overflow-y: auto;
+    }
+    .form-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+    @media (max-width: 600px) {
+      .form-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+    .form-group {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .form-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-muted);
+    }
+    .form-input {
+      background: var(--bg);
+      border: 1px solid var(--border-light);
+      color: var(--text);
+      padding: 8px 11px;
+      border-radius: 8px;
+      font-size: 13px;
+      outline: none;
+    }
+    .form-input:focus {
+      border-color: var(--blue);
+    }
+    .form-hint {
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+    .modal-footer {
+      padding: 13px 20px;
+      background: var(--surface-2);
+      border-top: 1px solid var(--border-light);
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Topbar -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-icon">TX</div>
+      <div>
+        <div class="brand-title">
+          TraxEco Modular Service Manager
+          <span class="live-badge"><span class="pulse-dot"></span> LIVE MONITOR</span>
+        </div>
+        <div class="brand-sub" id="hostInfoSub">Gateway :8200 + Independent Microservices (:8201+) — Không đụng Port 8100 của BE cũ</div>
+      </div>
+    </div>
+
+    <div class="global-actions">
+      <button id="btnTelegramBot" class="btn" style="background: rgba(14, 165, 233, 0.18); border-color: rgba(14, 165, 233, 0.45); color: #38bdf8;" onclick="openTelegramModal()">
+        ✈️ Telegram Bot
+      </button>
+      <button class="btn" style="background: rgba(139, 92, 246, 0.2); border-color: rgba(139, 92, 246, 0.5); color: #c4b5fd;" onclick="openServiceModal()">
+        ➕ Thêm Service Mới
+      </button>
+      <button id="btnStartStopped" class="btn btn-green" disabled onclick="triggerAction('all', 'start-all')">
+        ▶ Start (Đã chạy 10/10)
+      </button>
+      <button id="btnRestartAll" class="btn btn-blue" disabled onclick="triggerAction('all', 'restart-all')">
+        🔄 Restart All
+      </button>
+      <button id="btnStopAll" class="btn btn-red" disabled onclick="triggerAction('all', 'stop-all')">
+        ⏹ Stop All
+      </button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- KPI Strip -->
+    <section class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-label">Services Running</div>
+        <div class="kpi-value" id="kpiOnline">0 / 10</div>
+        <div class="kpi-sub" id="kpiOnlineSub">Checking ports 8200..8209...</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Core Gateway (Port 8200)</div>
+        <div class="kpi-value" id="kpiGateway">CHECKING</div>
+        <div class="kpi-sub" id="kpiGatewaySub">Reverse Proxy & Auth Hub</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Total Backend JVM RAM</div>
+        <div class="kpi-value" id="kpiRam">0 MB</div>
+        <div class="kpi-sub" id="kpiHostRam">Host RAM: --</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Zero-Downtime Hot Deploy</div>
+        <div class="kpi-value" style="color: #34d399; font-size: 18px;">Isolated 10 JARs</div>
+        <div class="kpi-sub" id="kpiJdk">JDK 21 Ready</div>
+      </div>
+    </section>
+
+    <!-- Search & Filter Bar -->
+    <section class="filter-bar">
+      <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+        <input
+          type="text"
+          id="searchInput"
+          class="search-input"
+          placeholder="Tìm nhanh: fgs, fabric, 8201, /api/shipping..."
+          oninput="renderModules()"
+        />
+        <div class="filter-pills">
+          <button class="pill active" id="filter-ALL" onclick="setFilter('ALL')">Tất cả (10)</button>
+          <button class="pill" id="filter-ONLINE" onclick="setFilter('ONLINE')">Đang chạy (0)</button>
+          <button class="pill" id="filter-OFFLINE" onclick="setFilter('OFFLINE')">Đang tắt (0)</button>
+        </div>
+      </div>
+      <div style="font-size: 12px; color: var(--text-muted);" id="lastUpdatedLabel">
+        Cập nhật: --
+      </div>
+    </section>
+
+    <!-- 11 Module Cards -->
+    <section class="modules-grid" id="modulesGrid"></section>
+
+    <!-- Bottom Live Log & Event Timeline -->
+    <section class="bottom-dock">
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title">
+            <span>📜 Live Console & Build Logs:</span>
+            <select id="logModuleSelect" class="search-input" style="min-width: 210px; padding: 4px 8px;" onchange="selectLogModule(this.value)"></select>
+            <select id="logTabSelect" class="search-input" style="min-width: 140px; padding: 4px 8px;" onchange="fetchLogs()">
+              <option value="all">Tất cả (Build + App)</option>
+              <option value="out">App Stdout Log</option>
+              <option value="err">App Error Log</option>
+              <option value="build">Maven Build/Deploy Log</option>
+            </select>
+          </div>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <label style="font-size:12px; color:var(--text-muted); display:flex; align-items:center; gap:4px; cursor:pointer;">
+              <input type="checkbox" id="autoScrollChk" checked /> Auto-scroll
+            </label>
+            <button class="btn" style="padding:4px 9px; font-size:11.5px;" onclick="clearCurrentLogs()">🗑 Xóa Log</button>
+          </div>
+        </div>
+        <div class="log-viewer" id="logViewer">Chọn 1 module để xem log trực tiếp...</div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title">⚡ Lịch Sử Thao Tác & Trạng Thái (Live Timeline)</div>
+        </div>
+        <div class="timeline-list" id="timelineList"></div>
+      </div>
+    </section>
+  </main>
+
+  <div class="toast-container" id="toastContainer"></div>
+
+  <!-- Modal Thêm / Sửa Service Mới -->
+  <div class="modal-backdrop" id="serviceModalBackdrop">
+    <div class="modal-box">
+      <div class="modal-header">
+        <span id="serviceModalTitle">➕ Thêm API Service Mới</span>
+        <button class="btn" style="padding: 4px 10px;" onclick="closeServiceModal()">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-grid">
+          <div class="form-group">
+            <label class="form-label">Mã định danh (Key ngắn) *</label>
+            <input type="text" id="svcKey" class="form-input" placeholder="VD: hr, mes, qa..." oninput="autoFillFromKey()" />
+            <span class="form-hint">Chữ thường không dấu, dùng làm mã quản lý</span>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Port chạy độc lập *</label>
+            <input type="number" id="svcPort" class="form-input" placeholder="VD: 8210" />
+            <span class="form-hint">Tự động gán <code>-Dserver.port</code> khi chạy .jar</span>
+          </div>
+        </div>
+
+        <div class="form-grid">
+          <div class="form-group">
+            <label class="form-label">Tên hiển thị (Title) *</label>
+            <input type="text" id="svcTitle" class="form-input" placeholder="VD: HR & Payroll Management" />
+          </div>
+          <div class="form-group">
+            <label class="form-label">Tên viết tắt (Short Name)</label>
+            <input type="text" id="svcShortName" class="form-input" placeholder="VD: HR-PAYROLL" />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">API Routes (Gateway :8200 tự động chuyển tiếp vào Port này) *</label>
+          <input type="text" id="svcRoutes" class="form-input" placeholder="VD: /api/hr/**, /api/payroll/**" />
+          <span class="form-hint">Cách nhau bằng dấu phẩy. Gateway :8200 tự động cập nhật ngay lập tức mà không cần restart Gateway!</span>
+        </div>
+
+        <div class="form-grid">
+          <div class="form-group">
+            <label class="form-label">Tên file .jar (trong <code>dist-services\</code>) *</label>
+            <input type="text" id="svcJarName" class="form-input" placeholder="VD: traxeco-hr.jar" />
+          </div>
+          <div class="form-group">
+            <label class="form-label">Chọn file .jar tải lên luôn (Tùy chọn)</label>
+            <input type="file" id="svcJarFile" accept=".jar" class="form-input" style="padding: 5px 8px;" />
+          </div>
+        </div>
+
+        <div class="form-grid">
+          <div class="form-group">
+            <label class="form-label">Tên Windows Service (<code>services.msc</code>)</label>
+            <input type="text" id="svcWinName" class="form-input" placeholder="VD: TraxEco-HR" />
+          </div>
+          <div class="form-group">
+            <label class="form-label">Giới hạn RAM (<code>-Xmx</code>) & Màu thẻ</label>
+            <div style="display:flex; gap:8px;">
+              <select id="svcXmx" class="form-input" style="flex:1;">
+                <option value="256m">256 MB</option>
+                <option value="512m" selected>512 MB</option>
+                <option value="768m">768 MB</option>
+                <option value="1024m">1024 MB (1 GB)</option>
+                <option value="2048m">2048 MB (2 GB)</option>
+              </select>
+              <input type="color" id="svcColor" class="form-input" value="#06b6d4" style="width:52px; padding:3px; height:36px; cursor:pointer;" />
+            </div>
+          </div>
+        </div>
+
+        <label style="display:flex; align-items:center; gap:8px; font-size:12.5px; cursor:pointer; margin-top:4px;">
+          <input type="checkbox" id="svcInstallWin" checked />
+          <span>Tự động đăng ký luôn vào <b>Windows Services (<code>services.msc</code>)</b> với chế độ Auto-Start</span>
+        </label>
+      </div>
+      <div class="modal-footer">
+        <button class="btn" onclick="closeServiceModal()">Hủy</button>
+        <button class="btn btn-green" id="btnSaveService" onclick="saveServiceModal()">💾 Lưu & Kích Hoạt Service</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Cấu Hình Telegram Bot -->
+  <div class="modal-backdrop" id="telegramModalBackdrop">
+    <div class="modal-box">
+      <div class="modal-header">
+        <span>✈️ Cấu Hình Telegram Bot — Cảnh Báo & Điều Khiển Từ Xa</span>
+        <button class="btn" style="padding: 4px 10px;" onclick="closeTelegramModal()">✕</button>
+      </div>
+      <div class="modal-body">
+        <label style="display:flex; align-items:center; gap:8px; font-size:13px; font-weight:600; cursor:pointer;">
+          <input type="checkbox" id="tgEnabled" checked />
+          <span>Kích hoạt Telegram Bot (Tự động báo khi Service Down & Nhận lệnh điều khiển)</span>
+        </label>
+
+        <div class="form-grid">
+          <div class="form-group">
+            <label class="form-label">Telegram Bot Token (@TraxEco_Bot) *</label>
+            <input type="text" id="tgBotToken" class="form-input" placeholder="9112370530:AAFkw4F42I-gcHzQKlO6g8FZHMq0IvN5qAw" />
+          </div>
+          <div class="form-group">
+            <label class="form-label">Chat ID nhận cảnh báo *</label>
+            <input type="text" id="tgChatId" class="form-input" placeholder="VD: 6432191273 hoặc -100..." />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">Google Apps Script Proxy URL (Tùy chọn khi mạng chặn api.telegram.org)</label>
+          <input type="text" id="tgProxyUrl" class="form-input" placeholder="https://script.google.com/macros/s/.../exec" />
+        </div>
+
+        <div class="form-grid">
+          <label style="display:flex; align-items:center; gap:8px; font-size:12.5px; cursor:pointer;">
+            <input type="checkbox" id="tgNotifyDown" checked />
+            <span>🚨 Báo ngay khi có Service bị DOWN</span>
+          </label>
+          <label style="display:flex; align-items:center; gap:8px; font-size:12.5px; cursor:pointer;">
+            <input type="checkbox" id="tgNotifyRecover" checked />
+            <span>✅ Báo khi Service ONLINE trở lại</span>
+          </label>
+        </div>
+
+        <div style="background: var(--bg); border: 1px solid var(--border-light); border-radius: 10px; padding: 12px 14px; font-size: 12px; line-height: 1.65;">
+          <div style="font-weight: 700; color: #38bdf8; margin-bottom: 4px;">🤖 Tất cả lệnh điều khiển từ xa trên Telegram Bot:</div>
+          <div>• <code>/help</code> — Bảng đầy đủ tất cả tính năng + link chạm nhanh từng service</div>
+          <div>• <code>/status</code> • <code>/server</code> • <code>/events</code> — Xem trạng thái 🟢/🔴, RAM/CPU máy chủ, 10 sự kiện mới nhất</div>
+          <div>• <code>/info/fgs</code> (hoặc chạm <code>/info_fgs</code>) — Xem chi tiết sâu PID, Ping, .JAR, Routes + Nút bấm nhanh</div>
+          <div>• <code>/restart/fgs</code> • <code>/start/fgs</code> • <code>/stop/fgs</code> — Restart / Bật / Dừng riêng 1 service (~3s)</div>
+          <div>• <code>/start/all</code> • <code>/restart/all</code> • <code>/stop/all</code> — Chỉ bật các app đang dừng / Restart All / Stop All</div>
+          <div>• <code>/log/fgs</code> • <code>/err/fgs</code> • <code>/clearlog/fgs</code> — Xem Live Log, Error Log hoặc Xóa Log</div>
+          <div>• <code>/mute</code> • <code>/unmute</code> — Tạm tắt / Bật lại cảnh báo tự động khi bảo trì</div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn" onclick="closeTelegramModal()">Đóng</button>
+        <button class="btn btn-blue" onclick="testTelegramBot()">📨 Gửi Tin Nhắn Test & /help</button>
+        <button class="btn btn-green" onclick="saveTelegramModal()">💾 Lưu Cấu Hình</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let snapshot = null;
+    let currentFilter = 'ALL';
+    let selectedLogKey = 'fgs';
+    let selectInitialized = false;
+
+    function showToast(msg) {
+      const wrap = document.getElementById('toastContainer');
+      const el = document.createElement('div');
+      el.className = 'toast';
+      el.textContent = msg;
+      wrap.appendChild(el);
+      setTimeout(() => el.remove(), 3200);
+    }
+
+    function formatUptime(sec) {
+      if (!sec || sec <= 0) return '-';
+      const h = Math.floor(sec / 3600);
+      const m = Math.floor((sec % 3600) / 60);
+      const s = sec % 60;
+      if (h > 0) return `${h}h ${String(m).padStart(2, '0')}m`;
+      if (m > 0) return `${m}m ${String(s).padStart(2, '0')}s`;
+      return `${s}s`;
+    }
+
+    function setFilter(f) {
+      currentFilter = f;
+      ['ALL', 'ONLINE', 'OFFLINE'].forEach((k) => {
+        const btn = document.getElementById('filter-' + k);
+        if (btn) btn.classList.toggle('active', k === f);
+      });
+      renderModules();
+    }
+
+    async function triggerAction(key, action) {
+      const runnable = (snapshot && snapshot.modules) ? snapshot.modules.filter((m) => !m.isLibrary) : [];
+      const upCount = runnable.filter((m) => m.isUp).length;
+      const stoppedCount = runnable.length - upCount;
+
+      if (action === 'start-all' && stoppedCount <= 0) {
+        showToast('Tất cả 10 services đều đang chạy, không có service nào đang dừng!');
+        return;
+      }
+      if ((action === 'stop-all' || action === 'restart-all') && upCount <= 0) {
+        showToast('Hiện không có service nào đang chạy!');
+        return;
+      }
+
+      const actionLabels = {
+        start: 'Khởi động (Start)',
+        stop: 'Dừng (Stop)',
+        restart: 'Restart nhanh (~3s)',
+        rebuild: 'Maven Rebuild & Hot-Deploy',
+        'start-all': `Khởi động ${stoppedCount} service đang dừng`,
+        'stop-all': `Dừng toàn bộ ${upCount} services đang chạy`,
+        'restart-all': `Restart toàn bộ ${upCount} services đang chạy`
+      };
+      if (key !== 'all') {
+        selectedLogKey = key;
+        const sel = document.getElementById('logModuleSelect');
+        if (sel) sel.value = key;
+      }
+      showToast(`Đang thực hiện: ${actionLabels[action] || action} [${key.toUpperCase()}]`);
+      try {
+        await fetch('/api/action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ key, action })
+        });
+        await fetchStatus();
+        await fetchLogs();
+      } catch (e) {
+        showToast('Lỗi gọi lệnh: ' + e.message);
+      }
+    }
+
+    function selectLogModule(key) {
+      selectedLogKey = key;
+      const sel = document.getElementById('logModuleSelect');
+      if (sel && sel.value !== key) sel.value = key;
+      renderModules();
+      fetchLogs();
+    }
+
+    async function clearCurrentLogs() {
+      await fetch(`/api/logs/clear?key=${encodeURIComponent(selectedLogKey)}`, { method: 'POST' });
+      fetchLogs();
+    }
+
+    let editingServiceKey = null;
+
+    function openServiceModal(editKey = null) {
+      editingServiceKey = editKey;
+      const runnable = (snapshot && snapshot.modules) ? snapshot.modules.filter((m) => !m.isLibrary) : [];
+      const modal = document.getElementById('serviceModalBackdrop');
+      const keyInput = document.getElementById('svcKey');
+      const fileInput = document.getElementById('svcJarFile');
+      if (fileInput) fileInput.value = '';
+
+      if (editKey) {
+        const mod = runnable.find((m) => m.key === editKey);
+        if (!mod) return;
+        document.getElementById('serviceModalTitle').textContent = `✏️ Chỉnh Sửa Service: ${mod.title} (:${mod.port})`;
+        keyInput.value = mod.key;
+        keyInput.disabled = true;
+        document.getElementById('svcPort').value = mod.port;
+        document.getElementById('svcTitle').value = mod.title;
+        document.getElementById('svcShortName').value = mod.shortName || mod.key.toUpperCase();
+        document.getElementById('svcRoutes').value = (mod.routes || []).join(', ');
+        document.getElementById('svcJarName').value = mod.jarName;
+        document.getElementById('svcWinName').value = mod.serviceName || `TraxEco-${mod.shortName}`;
+        document.getElementById('svcXmx').value = mod.xmx || '512m';
+        document.getElementById('svcColor').value = mod.color || '#06b6d4';
+      } else {
+        const maxPort = runnable.reduce((max, m) => Math.max(max, Number(m.port) || 8200), 8209);
+        document.getElementById('serviceModalTitle').textContent = '➕ Thêm API Service Mới (.JAR)';
+        keyInput.value = '';
+        keyInput.disabled = false;
+        document.getElementById('svcPort').value = maxPort + 1;
+        document.getElementById('svcTitle').value = '';
+        document.getElementById('svcShortName').value = '';
+        document.getElementById('svcRoutes').value = '';
+        document.getElementById('svcJarName').value = '';
+        document.getElementById('svcWinName').value = '';
+        document.getElementById('svcXmx').value = '512m';
+        document.getElementById('svcColor').value = '#06b6d4';
+      }
+      modal.classList.add('open');
+    }
+
+    function closeServiceModal() {
+      document.getElementById('serviceModalBackdrop').classList.remove('open');
+    }
+
+    function autoFillFromKey() {
+      if (editingServiceKey) return;
+      const rawKey = (document.getElementById('svcKey').value || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
+      if (!rawKey) return;
+      const upper = rawKey.toUpperCase();
+      const pascal = rawKey.charAt(0).toUpperCase() + rawKey.slice(1);
+      document.getElementById('svcShortName').value = upper;
+      document.getElementById('svcRoutes').value = `/api/${rawKey}/**`;
+      document.getElementById('svcJarName').value = `traxeco-${rawKey}.jar`;
+      document.getElementById('svcWinName').value = `TraxEco-${pascal.replace(/[^A-Za-z0-9]/g, '')}`;
+    }
+
+    async function saveServiceModal() {
+      const key = (document.getElementById('svcKey').value || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
+      const port = Number(document.getElementById('svcPort').value);
+      const title = (document.getElementById('svcTitle').value || '').trim();
+      const shortName = (document.getElementById('svcShortName').value || key.toUpperCase()).trim();
+      const routesRaw = (document.getElementById('svcRoutes').value || `/api/${key}/**`).trim();
+      const jarName = (document.getElementById('svcJarName').value || `traxeco-${key}.jar`).trim();
+      const serviceName = (document.getElementById('svcWinName').value || `TraxEco-${shortName}`).trim();
+      const xmx = document.getElementById('svcXmx').value || '512m';
+      const color = document.getElementById('svcColor').value || '#06b6d4';
+      const installWinService = document.getElementById('svcInstallWin').checked;
+      const fileInput = document.getElementById('svcJarFile');
+      const jarFile = fileInput && fileInput.files && fileInput.files[0];
+
+      if (!key || !title || !port) {
+        showToast('Vui lòng nhập đầy đủ Mã định danh (Key), Tên hiển thị và Port!');
+        return;
+      }
+
+      const btn = document.getElementById('btnSaveService');
+      btn.disabled = true;
+      try {
+        const res = await fetch('/api/services/save', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            key,
+            module: `traxeco-${key}`,
+            title,
+            shortName,
+            serviceName,
+            port,
+            jarName,
+            xmx,
+            color,
+            routes: routesRaw.split(',').map((s) => s.trim()).filter(Boolean),
+            routesCsv: routesRaw,
+            installWinService
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          showToast('Lỗi: ' + (data.error || res.statusText));
+          return;
+        }
+
+        if (jarFile) {
+          showToast(`Đang tải file ${jarFile.name} lên và tự động khởi động [${shortName}]...`);
+          await fetch(`/api/upload-jar?key=${encodeURIComponent(key)}`, {
+            method: 'POST',
+            body: jarFile
+          });
+        }
+
+        selectInitialized = false;
+        closeServiceModal();
+        showToast(`Đã lưu service [${title}] tại Port :${port} thành công!`);
+        await fetchStatus();
+      } catch (e) {
+        showToast('Lỗi lưu service: ' + e.message);
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function deleteService(key, title) {
+      if (!confirm(`Bạn có chắc chắn muốn dừng và xóa service [${title}] khỏi danh sách quản lý?`)) {
+        return;
+      }
+      try {
+        const res = await fetch('/api/services/delete', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ key })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          showToast('Lỗi xóa: ' + (data.error || res.statusText));
+          return;
+        }
+        selectInitialized = false;
+        showToast(`Đã xóa service [${title}]!`);
+        await fetchStatus();
+      } catch (e) {
+        showToast('Lỗi xóa: ' + e.message);
+      }
+    }
+
+    async function openTelegramModal() {
+      try {
+        const res = await fetch('/api/telegram/config');
+        const cfg = await res.json();
+        document.getElementById('tgEnabled').checked = Boolean(cfg.enabled);
+        document.getElementById('tgBotToken').value = cfg.botToken || '';
+        document.getElementById('tgChatId').value = cfg.chatId || '';
+        document.getElementById('tgProxyUrl').value = cfg.proxyUrl || '';
+        document.getElementById('tgNotifyDown').checked = cfg.notifyOnDown !== false;
+        document.getElementById('tgNotifyRecover').checked = cfg.notifyOnRecover !== false;
+      } catch {}
+      document.getElementById('telegramModalBackdrop').classList.add('open');
+    }
+
+    function closeTelegramModal() {
+      document.getElementById('telegramModalBackdrop').classList.remove('open');
+    }
+
+    async function saveTelegramModal() {
+      const payload = {
+        enabled: document.getElementById('tgEnabled').checked,
+        botToken: document.getElementById('tgBotToken').value.trim(),
+        chatId: document.getElementById('tgChatId').value.trim(),
+        proxyUrl: document.getElementById('tgProxyUrl').value.trim(),
+        notifyOnDown: document.getElementById('tgNotifyDown').checked,
+        notifyOnRecover: document.getElementById('tgNotifyRecover').checked
+      };
+      try {
+        const res = await fetch('/api/telegram/config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        if (res.ok) {
+          showToast('Đã lưu cấu hình Telegram Bot!');
+          closeTelegramModal();
+          fetchStatus();
+        } else {
+          showToast('Lỗi lưu cấu hình Telegram!');
+        }
+      } catch (e) {
+        showToast('Lỗi: ' + e.message);
+      }
+    }
+
+    async function testTelegramBot() {
+      await saveTelegramModal();
+      showToast('Đang gửi tin nhắn Test + Bảng lệnh /help tới Telegram...');
+      try {
+        const res = await fetch('/api/telegram/test', { method: 'POST' });
+        const data = await res.json();
+        if (res.ok) {
+          showToast('✅ Đã gửi tin nhắn Test tới Telegram thành công! Hãy kiểm tra Telegram của bạn.');
+        } else {
+          showToast('❌ Lỗi gửi Telegram: ' + (data.error || res.statusText));
+        }
+      } catch (e) {
+        showToast('❌ Lỗi gửi Telegram: ' + e.message);
+      }
+    }
+
+    function uploadJarForModule(key, expectedJarName) {
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.accept = '.jar';
+      input.onchange = async () => {
+        const file = input.files && input.files[0];
+        if (!file) return;
+        selectedLogKey = key;
+        showToast(`Đang tải lên ${file.name} cho [${key.toUpperCase()}]...`);
+        try {
+          const res = await fetch(`/api/upload-jar?key=${encodeURIComponent(key)}`, {
+            method: 'POST',
+            body: file
+          });
+          const data = await res.json();
+          if (res.ok) {
+            showToast(`Đã cập nhật ${expectedJarName} (${data.sizeMb} MB) & đang tự động Restart [${key.toUpperCase()}]!`);
+            fetchStatus();
+            fetchLogs();
+          } else {
+            showToast('Lỗi upload JAR: ' + (data.error || res.statusText));
+          }
+        } catch (err) {
+          showToast('Lỗi upload JAR: ' + err.message);
+        }
+      };
+      input.click();
+    }
+
+    function renderModules() {
+      if (!snapshot || !snapshot.modules) return;
+      const q = (document.getElementById('searchInput').value || '').trim().toLowerCase();
+      const grid = document.getElementById('modulesGrid');
+
+      const filtered = snapshot.modules.filter((m) => {
+        if (m.isLibrary) return false;
+        if (currentFilter === 'ONLINE' && !m.isUp) return false;
+        if (currentFilter === 'OFFLINE' && m.isUp) return false;
+        if (!q) return true;
+        const hay = `${m.key} ${m.module} ${m.title} ${m.port || ''} ${m.serviceName || ''} ${(m.routes || []).join(' ')}`.toLowerCase();
+        return hay.includes(q);
+      });
+
+      grid.innerHTML = filtered.map((m) => {
+        const isBusy = Boolean(m.activeOp);
+        const isLogSelected = m.key === selectedLogKey;
+        const statusClass = `status-${m.status}`;
+
+        return `
+          <div class="module-card ${isLogSelected ? 'selected-log' : ''}">
+            <div class="card-accent" style="background: ${m.color}"></div>
+            <div class="card-header">
+              <div>
+                <div class="card-title-row">
+                  <span class="port-badge">:${m.port}</span>
+                  <span class="card-title">${m.title}</span>
+                </div>
+                <div class="card-sub">${m.module} • WinSvc: ${m.serviceName}${m.winServiceStatus ? ' (' + m.winServiceStatus + ')' : ''}</div>
+              </div>
+              <span class="status-badge ${statusClass}">
+                ${isBusy ? '<span class="spinner"></span>' : (m.isUp ? '●' : '○')} ${m.status}
+              </span>
+            </div>
+
+            <div class="telemetry-grid">
+              <div class="metric-box">
+                <span class="metric-label">PID</span>
+                <span class="metric-val">${m.pid || '-'}</span>
+              </div>
+              <div class="metric-box">
+                <span class="metric-label">RAM (Max ${m.xmx})</span>
+                <span class="metric-val">${m.ramMb ? m.ramMb + ' MB' : '-'}</span>
+              </div>
+              <div class="metric-box">
+                <span class="metric-label">Uptime</span>
+                <span class="metric-val">${formatUptime(m.uptimeSec)}</span>
+              </div>
+              <div class="metric-box">
+                <span class="metric-label">Ping / JAR</span>
+                <span class="metric-val">${m.latencyMs ? m.latencyMs + 'ms' : (m.jarSizeMb ? m.jarSizeMb + 'MB' : '-')}</span>
+              </div>
+            </div>
+
+            <div class="routes-box">
+              ${(m.routes || []).map((r) => `<span class="route-chip">${r}</span>`).join('')}
+            </div>
+
+            <div class="card-actions">
+              ${
+                m.isUp
+                  ? `<button class="btn btn-blue" ${isBusy ? 'disabled' : ''} onclick="triggerAction('${m.key}', 'restart')" title="Chỉ tắt và bật lại đúng ${m.shortName} trong ~3s">🔄 Restart</button>
+                     <button class="btn btn-red" ${isBusy ? 'disabled' : ''} onclick="triggerAction('${m.key}', 'stop')">⏹ Stop</button>`
+                  : `<button class="btn btn-green" ${isBusy ? 'disabled' : ''} onclick="triggerAction('${m.key}', 'start')">▶ Start</button>
+                     <button class="btn btn-blue" disabled title="Service đang dừng — hãy bấm Start">🔄 Restart</button>`
+              }
+              <button class="btn" ${isBusy ? 'disabled' : ''} onclick="uploadJarForModule('${m.key}', '${m.jarName}')" title="Chọn file ${m.jarName} mới từ máy tính để cập nhật và tự Restart riêng ${m.shortName}">
+                📤 Upload .jar
+              </button>
+              <button class="btn" onclick="openServiceModal('${m.key}')" title="Chỉnh sửa Port, API Routes, RAM của ${m.title}">
+                ✏️ Sửa
+              </button>
+              ${
+                !m.isBuiltIn && m.key !== 'gateway'
+                  ? `<button class="btn btn-red" ${isBusy ? 'disabled' : ''} onclick="deleteService('${m.key}', '${m.title}')" title="Xóa service này">🗑 Xóa</button>`
+                  : ''
+              }
+              <button class="btn" onclick="selectLogModule('${m.key}')">📜 Logs</button>
+              ${
+                m.isUp
+                  ? `<a class="btn" href="http://${window.location.hostname}:${m.port}/swagger-ui.html" target="_blank" rel="noopener">🌐 API</a>`
+                  : ''
+              }
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    async function fetchStatus() {
+      try {
+        const res = await fetch('/api/status');
+        snapshot = await res.json();
+
+        const runnable = snapshot.modules.filter((m) => !m.isLibrary);
+        if (!selectInitialized && runnable.length > 0) {
+          const sel = document.getElementById('logModuleSelect');
+          sel.innerHTML = runnable.map((m) =>
+            `<option value="${m.key}">:${m.port} — ${m.title} (${m.module})</option>`
+          ).join('');
+          sel.value = selectedLogKey;
+          selectInitialized = true;
+        }
+
+        const upList = runnable.filter((m) => m.isUp);
+        const stoppedCount = runnable.length - upList.length;
+        const anyBusy = runnable.some((m) => Boolean(m.activeOp));
+        const totalRam = runnable.reduce((acc, m) => acc + (m.ramMb || 0), 0);
+        const gw = runnable.find((m) => m.key === 'gateway');
+
+        // Cập nhật thông minh 3 nút Global trên Topbar
+        const btnStart = document.getElementById('btnStartStopped');
+        const btnRestart = document.getElementById('btnRestartAll');
+        const btnStop = document.getElementById('btnStopAll');
+
+        if (btnStart) {
+          if (stoppedCount === 0) {
+            btnStart.disabled = true;
+            btnStart.textContent = `✓ Đang chạy đủ (${upList.length}/${runnable.length})`;
+          } else {
+            btnStart.disabled = anyBusy;
+            btnStart.textContent = stoppedCount === runnable.length
+              ? `▶ Start All (${stoppedCount})`
+              : `▶ Start (${stoppedCount} đang dừng)`;
+          }
+        }
+        if (btnRestart) {
+          btnRestart.disabled = upList.length === 0 || anyBusy;
+          btnRestart.textContent = upList.length > 0 && upList.length < runnable.length
+            ? `🔄 Restart (${upList.length} đang chạy)`
+            : '🔄 Restart All';
+        }
+        if (btnStop) {
+          btnStop.disabled = upList.length === 0 || anyBusy;
+          btnStop.textContent = upList.length > 0 && upList.length < runnable.length
+            ? `⏹ Stop (${upList.length} đang chạy)`
+            : '⏹ Stop All';
+        }
+
+        // Cập nhật số lượng trên 3 nút lọc (Filter Pills)
+        const fAll = document.getElementById('filter-ALL');
+        const fOn = document.getElementById('filter-ONLINE');
+        const fOff = document.getElementById('filter-OFFLINE');
+        if (fAll) fAll.textContent = `Tất cả (${runnable.length})`;
+        if (fOn) fOn.textContent = `Đang chạy (${upList.length})`;
+        if (fOff) fOff.textContent = `Đang tắt (${stoppedCount})`;
+
+        document.getElementById('kpiOnline').textContent = `${upList.length} / ${runnable.length}`;
+        document.getElementById('kpiOnline').style.color = upList.length === runnable.length ? '#34d399' : (upList.length > 0 ? '#fbbf24' : '#94a3b8');
+        document.getElementById('kpiOnlineSub').textContent = upList.length === runnable.length
+          ? 'Tất cả 10 services đang hoạt động ổn định'
+          : `${stoppedCount} service đang dừng — bấm Start (${stoppedCount}) để bật lại`;
+
+        if (gw) {
+          document.getElementById('kpiGateway').textContent = gw.isUp ? `ONLINE (${gw.latencyMs || 1}ms)` : gw.status;
+          document.getElementById('kpiGateway').style.color = gw.isUp ? '#34d399' : '#f87171';
+          document.getElementById('kpiGatewaySub').textContent = gw.pid ? `PID ${gw.pid} • RAM ${gw.ramMb || 0} MB` : 'Port 8200 Reverse Proxy';
+        }
+
+        document.getElementById('kpiRam').textContent = `${Math.round(totalRam)} MB`;
+        document.getElementById('kpiHostRam').textContent = `Host Free: ${snapshot.host.freeMemGb} GB / ${snapshot.host.totalMemGb} GB (${snapshot.host.cpus} Threads)`;
+        document.getElementById('kpiJdk').textContent = snapshot.host.javaHome;
+        document.getElementById('lastUpdatedLabel').textContent = 'Cập nhật: ' + new Date(snapshot.updatedAt).toLocaleTimeString('vi-VN', { hour12: false });
+
+        // Render timeline
+        const tl = document.getElementById('timelineList');
+        tl.innerHTML = (snapshot.events || []).map((ev) => {
+          const t = new Date(ev.timestamp).toLocaleTimeString('vi-VN', { hour12: false });
+          return `
+            <div class="event-item ${ev.type || 'info'}">
+              <div class="event-time">[${t}] [${(ev.key || 'SYS').toUpperCase()}]</div>
+              <div>${ev.message}</div>
+            </div>
+          `;
+        }).join('');
+
+        renderModules();
+      } catch (e) {}
+    }
+
+    async function fetchLogs() {
+      try {
+        const res = await fetch(`/api/logs?key=${encodeURIComponent(selectedLogKey)}`);
+        const data = await res.json();
+        const mode = document.getElementById('logTabSelect').value;
+        let lines = [];
+        if (mode === 'build') {
+          lines = data.buildLogs || [];
+        } else if (mode === 'out') {
+          lines = data.outLogs || [];
+        } else if (mode === 'err') {
+          lines = data.errLogs || [];
+        } else {
+          if ((data.buildLogs || []).length > 0) {
+            lines.push('=== MAVEN BUILD & DEPLOY LOGS ===');
+            lines.push(...data.buildLogs);
+            lines.push('');
+          }
+          if ((data.errLogs || []).filter(Boolean).length > 0) {
+            lines.push('=== STDERR LOGS ===');
+            lines.push(...data.errLogs);
+            lines.push('');
+          }
+          if ((data.outLogs || []).filter(Boolean).length > 0) {
+            lines.push('=== APPLICATION STDOUT LOGS ===');
+            lines.push(...data.outLogs);
+          }
+        }
+
+        const viewer = document.getElementById('logViewer');
+        if (lines.length === 0) {
+          viewer.textContent = `[${data.module}] Chưa có log. Bấm Start / Restart / Rebuild để xem log trực tiếp...`;
+        } else {
+          viewer.textContent = lines.join('\n');
+          if (document.getElementById('autoScrollChk').checked) {
+            viewer.scrollTop = viewer.scrollHeight;
+          }
+        }
+      } catch {}
+    }
+
+    fetchStatus();
+    fetchLogs();
+    setInterval(fetchStatus, 1500);
+    setInterval(fetchLogs, 2000);
+  </script>
+</body>
+</html>

@@ -1,0 +1,232 @@
+[
+  {
+    "key": "gateway",
+    "isBuiltIn": true,
+    "module": "traxeco-core-gateway",
+    "title": "Core Gateway & Auth",
+    "shortName": "GATEWAY",
+    "serviceName": "TraxEco-Gateway",
+    "port": 8200,
+    "jarName": "traxeco-core-gateway.jar",
+    "jarRelPath": "dist-services/traxeco-core-gateway.jar",
+    "xmx": "512m",
+    "color": "#0284c7",
+    "routes": [
+      "/api/auth/**",
+      "/api/accounts/**",
+      "/api/permissions/**",
+      "/api/apps/**",
+      "/ws-qc/**",
+      "Reverse Proxy -> 8201+"
+    ]
+  },
+  {
+    "key": "fgs",
+    "isBuiltIn": true,
+    "module": "traxeco-fgs-wh",
+    "title": "FGS Smart Warehouse",
+    "shortName": "FGS-WH",
+    "serviceName": "TraxEco-FGS",
+    "port": 8201,
+    "jarName": "traxeco-fgs-wh.jar",
+    "jarRelPath": "dist-services/traxeco-fgs-wh.jar",
+    "xmx": "768m",
+    "color": "#2563eb",
+    "routes": [
+      "/api/shipping",
+      "/api/location",
+      "/api/pack",
+      "/api/packing-plan",
+      "/api/pending-po",
+      "/api/plan-load",
+      "/api/inspection",
+      "/api/scan-history",
+      "/api/v2/label-config",
+      "/api/total-tv"
+    ]
+  },
+  {
+    "key": "fabric",
+    "isBuiltIn": true,
+    "module": "traxeco-fabric-wh",
+    "title": "Fabric Warehouse (Kho Vải)",
+    "shortName": "FABRIC-WH",
+    "serviceName": "TraxEco-FabricWH",
+    "port": 8202,
+    "jarName": "traxeco-fabric-wh.jar",
+    "jarRelPath": "dist-services/traxeco-fabric-wh.jar",
+    "xmx": "768m",
+    "color": "#16a34a",
+    "routes": [
+      "/api/fabric-wh/**"
+    ]
+  },
+  {
+    "key": "qcfb",
+    "isBuiltIn": true,
+    "module": "traxeco-qcfb-wh",
+    "title": "QCFB 4-Point Inspection",
+    "shortName": "QCFB-WH",
+    "serviceName": "TraxEco-QCFB",
+    "port": 8203,
+    "jarName": "traxeco-qcfb-wh.jar",
+    "jarRelPath": "dist-services/traxeco-qcfb-wh.jar",
+    "xmx": "512m",
+    "color": "#0d9488",
+    "routes": [
+      "/api/qcfb/**",
+      "/api/qc/**"
+    ]
+  },
+  {
+    "key": "clinic",
+    "isBuiltIn": true,
+    "module": "traxeco-clinic",
+    "title": "Clinic Management (Y Tế)",
+    "shortName": "CLINIC",
+    "serviceName": "TraxEco-Clinic",
+    "port": 8204,
+    "jarName": "traxeco-clinic.jar",
+    "jarRelPath": "dist-services/traxeco-clinic.jar",
+    "xmx": "512m",
+    "color": "#e11d48",
+    "routes": [
+      "/api/clinic/**"
+    ]
+  },
+  {
+    "key": "f2s",
+    "isBuiltIn": true,
+    "module": "traxeco-f2s-delivery",
+    "title": "F2S Sewing Delivery",
+    "shortName": "F2S-DELIVERY",
+    "serviceName": "TraxEco-F2S",
+    "port": 8205,
+    "jarName": "traxeco-f2s-delivery.jar",
+    "jarRelPath": "dist-services/traxeco-f2s-delivery.jar",
+    "xmx": "512m",
+    "color": "#ea580c",
+    "routes": [
+      "/api/f2s/**",
+      "/api/f2s-delivery/**"
+    ]
+  },
+  {
+    "key": "tcc",
+    "isBuiltIn": true,
+    "module": "traxeco-tcc",
+    "title": "TCC Template System",
+    "shortName": "TCC",
+    "serviceName": "TraxEco-TCC",
+    "port": 8206,
+    "jarName": "traxeco-tcc.jar",
+    "jarRelPath": "dist-services/traxeco-tcc.jar",
+    "xmx": "512m",
+    "color": "#7c3aed",
+    "routes": [
+      "/api/tcc/**"
+    ]
+  },
+  {
+    "key": "it",
+    "isBuiltIn": true,
+    "module": "traxeco-it-inventory",
+    "title": "IT Inventory (INSW / ERP)",
+    "shortName": "IT-INVENTORY",
+    "serviceName": "TraxEco-ITInventory",
+    "port": 8207,
+    "jarName": "traxeco-it-inventory.jar",
+    "jarRelPath": "dist-services/traxeco-it-inventory.jar",
+    "xmx": "512m",
+    "color": "#4f46e5",
+    "routes": [
+      "/api/insw/**",
+      "/api/files/**",
+      "/api/master-data/**",
+      "/api/logs/**",
+      "/api/dashboard/**"
+    ]
+  },
+  {
+    "key": "rd",
+    "isBuiltIn": true,
+    "module": "traxeco-rd-material",
+    "title": "RD Material Library & AI",
+    "shortName": "RD-MATERIAL",
+    "serviceName": "TraxEco-RDMaterial",
+    "port": 8208,
+    "jarName": "traxeco-rd-material.jar",
+    "jarRelPath": "dist-services/traxeco-rd-material.jar",
+    "xmx": "512m",
+    "color": "#9333ea",
+    "routes": [
+      "/api/rd-items/**"
+    ]
+  },
+  {
+    "key": "coo",
+    "isBuiltIn": true,
+    "module": "traxeco-coo-accessory",
+    "title": "COO, QC-Acc & Accessory WH",
+    "shortName": "COO-ACCESSORY",
+    "serviceName": "TraxEco-COOAccessory",
+    "port": 8209,
+    "jarName": "traxeco-coo-accessory.jar",
+    "jarRelPath": "dist-services/traxeco-coo-accessory.jar",
+    "xmx": "512m",
+    "color": "#d97706",
+    "routes": [
+      "/api/coo/**",
+      "/api/qc-accessory/**",
+      "/api/accessory-wh/**"
+    ]
+  },
+  {
+    "key": "factory",
+    "isBuiltIn": true,
+    "module": "traxeco-factory-api",
+    "title": "adidas Factory API (Tech Docs)",
+    "shortName": "FACTORY-API",
+    "serviceName": "TraxEco-FactoryAPI",
+    "port": 8210,
+    "jarName": "traxeco-factory-api.jar",
+    "jarRelPath": "dist-services/traxeco-factory-api.jar",
+    "xmx": "384m",
+    "color": "#e11d48",
+    "routes": [
+      "/api/factory-api/**"
+    ]
+  },
+  {
+    "key": "kardex",
+    "isBuiltIn": true,
+    "module": "traxeco-kardex",
+    "title": "Kardex PowerPick Report API",
+    "shortName": "KARDEX",
+    "serviceName": "TraxEco-Kardex",
+    "port": 8211,
+    "jarName": "traxeco-kardex.jar",
+    "jarRelPath": "dist-services/traxeco-kardex.jar",
+    "xmx": "384m",
+    "color": "#0891b2",
+    "routes": [
+      "/api/kardex/**"
+    ]
+  },
+  {
+    "key": "auto_fgs",
+    "isBuiltIn": false,
+    "module": "traxeco-auto_fgs",
+    "title": "Auto Fiinish Goods",
+    "shortName": "AUTO_FGS",
+    "serviceName": "TraxEco-Autofgs",
+    "port": 8093,
+    "jarName": "traxeco-auto_fgs.jar",
+    "jarRelPath": "dist-services/traxeco-auto_fgs.jar",
+    "xmx": "512m",
+    "color": "#06b6d4",
+    "routes": [
+      "/api/auto_fgs/**"
+    ]
+  }
+]

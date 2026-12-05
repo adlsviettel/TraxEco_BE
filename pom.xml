@@ -6,16 +6,37 @@
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-starter-parent</artifactId>
     <version>3.2.3</version>
-    <relativePath/> <!-- lookup parent from repository -->
+    <relativePath/>
   </parent>
+
   <groupId>com.trax</groupId>
-  <artifactId>traxeco-backend</artifactId>
+  <artifactId>traxeco-backend-parent</artifactId>
   <version>0.0.1-SNAPSHOT</version>
-  <name>TraxEco_BE</name>
-  <description>Backend for TraxEco Platform</description>
+  <packaging>pom</packaging>
+  <name>TraxEco_BE_Modular</name>
+  <description>Modular Backend for TraxEco Platform (Gateway :8200 + 9 Independent Domain Services :8201-:8209)</description>
+
+  <modules>
+    <module>traxeco-common</module>
+    <module>traxeco-core-gateway</module>
+    <module>traxeco-fgs-wh</module>
+    <module>traxeco-fabric-wh</module>
+    <module>traxeco-qcfb-wh</module>
+    <module>traxeco-clinic</module>
+    <module>traxeco-f2s-delivery</module>
+    <module>traxeco-tcc</module>
+    <module>traxeco-it-inventory</module>
+    <module>traxeco-rd-material</module>
+    <module>traxeco-coo-accessory</module>
+    <module>traxeco-factory-api</module>
+    <module>traxeco-kardex</module>
+  </modules>
+
   <properties>
     <java.version>21</java.version>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
   </properties>
+
   <dependencies>
     <dependency>
       <groupId>org.springframework.boot</groupId>
@@ -34,7 +55,6 @@
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-websocket</artifactId>
     </dependency>
-
     <dependency>
       <groupId>com.microsoft.sqlserver</groupId>
       <artifactId>mssql-jdbc</artifactId>
@@ -48,65 +68,61 @@
     </dependency>
     <!-- Apache POI for generating Excel files -->
     <dependency>
-        <groupId>org.apache.poi</groupId>
-        <artifactId>poi-ooxml</artifactId>
-        <version>5.2.3</version>
+      <groupId>org.apache.poi</groupId>
+      <artifactId>poi-ooxml</artifactId>
+      <version>5.2.3</version>
     </dependency>
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-test</artifactId>
       <scope>test</scope>
     </dependency>
-    <!-- Security & JWT -->
+    <!-- Security and JWT -->
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-security</artifactId>
     </dependency>
     <dependency>
-        <groupId>io.jsonwebtoken</groupId>
-        <artifactId>jjwt-api</artifactId>
-        <version>0.11.5</version>
+      <groupId>io.jsonwebtoken</groupId>
+      <artifactId>jjwt-api</artifactId>
+      <version>0.11.5</version>
     </dependency>
     <dependency>
-        <groupId>io.jsonwebtoken</groupId>
-        <artifactId>jjwt-impl</artifactId>
-        <version>0.11.5</version>
+      <groupId>io.jsonwebtoken</groupId>
+      <artifactId>jjwt-impl</artifactId>
+      <version>0.11.5</version>
     </dependency>
     <dependency>
-        <groupId>io.jsonwebtoken</groupId>
-        <artifactId>jjwt-jackson</artifactId>
-        <version>0.11.5</version>
+      <groupId>io.jsonwebtoken</groupId>
+      <artifactId>jjwt-jackson</artifactId>
+      <version>0.11.5</version>
     </dependency>
     <!-- Swagger / OpenAPI Docs -->
     <dependency>
-        <groupId>org.springdoc</groupId>
-        <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
-        <version>2.3.0</version>
+      <groupId>org.springdoc</groupId>
+      <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
+      <version>2.3.0</version>
     </dependency>
-
-    <!-- actuator (bắt buộc) -->
+    <!-- Actuator -->
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-actuator</artifactId>
     </dependency>
-
-    <!-- admin client -->
+    <!-- Admin Client -->
     <dependency>
       <groupId>de.codecentric</groupId>
       <artifactId>spring-boot-admin-starter-client</artifactId>
       <version>3.2.3</version>
     </dependency>
-
     <!-- Email -->
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-mail</artifactId>
     </dependency>
-
     <!-- Apache HttpClient 5 to force TLS 1.2 for INSW -->
     <dependency>
-        <groupId>org.apache.httpcomponents.client5</groupId>
-        <artifactId>httpclient5</artifactId>
+      <groupId>org.apache.httpcomponents.client5</groupId>
+      <artifactId>httpclient5</artifactId>
     </dependency>
   </dependencies>
 
@@ -129,19 +145,7 @@
           </annotationProcessorPaths>
         </configuration>
       </plugin>
-      <plugin>
-        <groupId>org.springframework.boot</groupId>
-        <artifactId>spring-boot-maven-plugin</artifactId>
-        <configuration>
-          <excludes>
-            <exclude>
-              <groupId>org.projectlombok</groupId>
-              <artifactId>lombok</artifactId>
-            </exclude>
-          </excludes>
-        </configuration>
-      </plugin>
     </plugins>
   </build>
-
 </project>
+

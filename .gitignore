@@ -6,3 +6,12 @@ run_args.txt
 sources.txt
 scratch/
 scripts/javac_args.txt
+# Factory API (adidas) — credentials thật, KHÔNG commit
+config/factory-api.properties
+
+# Compiled JARs & deploy packages (do not push binaries to GitHub)
+dist-services/
+Server-Deploy-Package/
+updates/
+*.jar
+*.exe

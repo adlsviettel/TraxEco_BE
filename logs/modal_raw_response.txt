@@ -1,1 +1,0 @@
-{"error":"Failed to extract sticker details: 'QwenModel' object has no attribute 'processor'"}
